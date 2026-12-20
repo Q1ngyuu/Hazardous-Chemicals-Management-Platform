@@ -15,7 +15,7 @@
 
 项目以**全生命周期状态机**串联业务环节，以**批次级保质期分级预警**控制风险，以**分类分级 RBAC**约束操作行为，目标是实现“来源可循、使用可见、去向可溯、状态可控”。
 
-> 当前阶段：工程骨架已搭建，业务功能尚未实现。本文档为项目总体说明草稿，将随开发进度持续完善。
+> 当前阶段：工程骨架、数据库模型与演示数据、登录认证与服务端会话已完成；各业务模块已建立菜单与占位页，具体功能正在逐步实现。
 
 ## 核心设计
 
@@ -65,6 +65,19 @@
 | 安全员 | `SAFETY_OFFICER` | 安全复核、预警处置、废液回收管理 |
 | 管理员 | `ADMIN` | 用户与角色管理、化学品基础数据、审批规则等后台配置 |
 
+## 登录与测试账号
+
+统一登录入口：`/login`。登录成功后进入 `/dashboard`，未登录访问受保护页面会跳转登录页。
+
+| 账号 | 密码 | 姓名 | 角色 |
+|---|---|---|---|
+| `student01` | `123456` | 张同学 | 学生 `STUDENT` |
+| `teacher01` | `123456` | 王老师 | 教师 `TEACHER` |
+| `safety01` | `123456` | 赵安全 | 安全员 `SAFETY_OFFICER` |
+| `admin01` | `123456` | 系统管理员 | 管理员 `ADMIN` |
+
+> 以上账号仅用于本地演示。当前各业务模块为占位页，登录后可通过按角色权限展示的左侧菜单查看。
+
 ## 功能规划
 
 1. **化学品与批次库存**：化学品分类分级登记、批次入库、库存实时查询与批次台账；
@@ -80,6 +93,7 @@
 - **框架**：Next.js（App Router）+ React + TypeScript
 - **样式与组件**：Tailwind CSS + shadcn/ui
 - **数据访问**：Prisma ORM + PostgreSQL
+- **认证与会话**：Auth.js v5（Credentials Provider + JWT）
 - **服务端逻辑**：Server Actions + Route Handlers
 - **测试**：Vitest
 - **辅助库**：Zod、bcryptjs、date-fns、lucide-react、sonner、recharts
@@ -91,14 +105,30 @@
 3. **服务层**：领用审批、库存扣减、预警判定、状态机流转、额度控制等业务规则；
 4. **数据访问层**：Prisma Client 访问 PostgreSQL，事务保证库存与流水一致。
 
+## 认证与权限（已实现）
+
+- 登录使用 Auth.js v5 的 Credentials Provider；密码通过 bcrypt 校验，登录失败统一提示“用户名或密码错误”。
+- 会话采用 JWT，保存 `userId`（`sub`）、`role`、`name`、`username`；会话 Cookie 设置 `httpOnly`、`sameSite=lax`，生产环境启用 `secure`。
+- 服务端统一封装位于 `src/lib/auth.ts`：`getCurrentUser()`、`requireUser()`、`requireRole(...roles)`、`requirePermission(code)`、`logout()`。
+- 路由保护由 `src/proxy.ts`（Next.js 16 中 middleware 的替代机制）与 `(dashboard)/layout.tsx` 共同完成；`/admin` 额外要求 `ADMIN` 角色。
+- 左侧菜单按 `RolePermission` 权限码展示；真正的权限校验在服务端完成，不依赖菜单隐藏。
+- 后续新增的每个业务 Server Action 与 Route Handler 入口都必须调用 `requireUser` / `requireRole` / `requirePermission`。
+- 为兼容 Next.js 16.5.3 与 Auth.js 的会话读取及权限重定向行为，当前关闭 `cacheComponents`，采用常规动态服务端渲染。
+
+> 当前各业务模块页面为占位页，具体业务逻辑与业务 Service 将在后续步骤实现。
+
 ## 目录结构
 
 ```text
 .
 ├─ src/
+│  ├─ auth.ts                         # Auth.js 配置
+│  ├─ proxy.ts                        # 路由保护（Proxy）
 │  ├─ app/
-│  │  ├─ (auth)/login                 # 登录
+│  │  ├─ (auth)/login/                # 登录页
 │  │  ├─ (dashboard)/
+│  │  │  ├─ layout.tsx                # 会话校验与后台布局
+│  │  │  ├─ dashboard/                # 工作台
 │  │  │  ├─ chemicals/                # 化学品
 │  │  │  ├─ batches/                  # 批次库存
 │  │  │  ├─ requisitions/             # 领用申请
@@ -109,13 +139,20 @@
 │  │  │  ├─ reports/                  # 统计报表
 │  │  │  ├─ audit-logs/               # 审计日志
 │  │  │  └─ admin/                    # 后台管理
+│  │  ├─ api/auth/[...nextauth]/      # Auth.js Route Handler
 │  │  └─ api/health/                  # 健康检查
-│  ├─ actions/                        # Server Actions
+│  ├─ actions/auth.ts                 # 登录 Server Action
 │  ├─ components/{ui,layout,shared}/  # 组件
-│  └─ lib/{domain,services,validators}/ # 领域、服务与校验
+│  ├─ lib/
+│  │  ├─ auth.ts                      # 当前用户与权限校验封装
+│  │  ├─ prisma.ts                    # Prisma Client 单例
+│  │  ├─ role-labels.ts               # 角色中文名
+│  │  └─ {domain,services,validators}/ # 领域、服务与校验
+│  └─ types/next-auth.d.ts            # Auth.js 类型扩展
 ├─ prisma/
-│  ├─ schema.prisma                   # 数据模型（占位）
-│  └─ seed.ts                         # 种子数据入口（占位）
+│  ├─ schema.prisma                   # 14 张业务表与 10 个枚举
+│  ├─ seed.ts                         # 可重复执行演示数据
+│  └─ migrations/                     # Prisma 迁移
 ├─ tests/                             # Vitest 测试
 ├─ docs/                              # 项目文档
 ├─ docker-compose.yml                 # 可选 PostgreSQL 部署
@@ -140,7 +177,7 @@
 | 变量 | 说明 | 示例 |
 |---|---|---|
 | `DATABASE_URL` | PostgreSQL 连接串（本地库名 `lab_chem`） | `postgresql://postgres:postgres@localhost:5432/lab_chem?schema=public` |
-| `AUTH_SECRET` | 会话签名密钥，不少于 32 字节随机字符串 | 使用密钥生成工具生成 |
+| `AUTH_SECRET` | Auth.js JWT 会话签名密钥，不少于 32 字节随机字符串 | 使用密钥生成工具生成 |
 | `CRON_SECRET` | 定时任务（过期预警）调用密钥 | 使用随机字符串 |
 
 `.env` 已被 `.gitignore` 忽略，不要提交到仓库。使用 `docker-compose.yml` 时如宿主机 PostgreSQL 已占用 5432 端口，可通过 `POSTGRES_PORT=5433` 指定其他端口，并同步修改 `DATABASE_URL`。
@@ -154,8 +191,9 @@
 git clone https://github.com/Q1ngyuu/Hazardous-Chemicals-Management-Platform.git
 cd Hazardous-Chemicals-Management-Platform
 
-# 2. 安装依赖
+# 2. 安装依赖并生成 Prisma Client
 npm install
+npx prisma generate
 
 # 3. 配置环境变量（Windows PowerShell）
 Copy-Item .env.example .env
@@ -163,7 +201,7 @@ Copy-Item .env.example .env
 
 # 4. 确保本机 PostgreSQL 已创建 lab_chem 数据库，并填写 .env
 
-# 5. 数据模型完成后执行迁移与种子
+# 5. 执行迁移与种子
 npm run db:migrate
 npm run db:seed
 
@@ -171,9 +209,9 @@ npm run db:seed
 npm run dev
 ```
 
-浏览器访问 `http://localhost:3000`，健康检查地址为 `http://localhost:3000/api/health`。
+浏览器访问 `http://localhost:3000`，登录页为 `http://localhost:3000/login`，健康检查地址为 `http://localhost:3000/api/health`。
 
-> 当前 `prisma/schema.prisma` 仅为占位文件，`db:migrate` 与 `db:seed` 需在后续步骤补充数据模型与种子数据后使用。
+> 数据库模型与种子数据已完成：`db:migrate` 创建 14 张业务表，`db:seed` 写入 4 个测试账号与演示业务数据；种子脚本全部使用 `upsert`，可重复执行。
 
 ## 常用脚本
 
@@ -194,16 +232,29 @@ npm run dev
 
 - [x] Next.js（App Router）+ TypeScript + Tailwind CSS 工程初始化
 - [x] shadcn/ui 初始化与常用组件接入
-- [x] Prisma 配置、依赖与占位 schema
+- [x] Prisma 数据模型（14 张业务表、10 个枚举）与首次迁移
+- [x] 可重复执行种子数据、四个测试账号与演示业务数据
 - [x] `.env.example`、`docker-compose.yml` 与健康检查接口
 - [x] Vitest 配置与健康检查测试
-- [x] Git 初始化、首次提交与远程仓库推送
-- [ ] 数据库模型、迁移与种子数据
-- [ ] 登录、会话与四类角色账号体系
-- [ ] 分类分级 RBAC、审批规则配置与服务端鉴权
+- [x] Git 初始化、远程仓库与持续推送
+- [x] Auth.js v5 登录、JWT 会话、bcrypt 校验与退出
+- [x] Proxy + Dashboard Layout 双重路由保护，`/admin` 仅管理员可访问
+- [x] 角色权限菜单与按角色工作台
+- [x] 权限码、角色权限、审批规则与额度规则初始化
+- [ ] 分类分级业务规则在所有领用审批服务中的完整落地
 - [ ] 全生命周期状态机与批次保质期预警
 - [ ] 化学品、批次、领用、审批、使用、废液、审计与报表模块
+- [ ] 用户、角色与审批规则后台管理页面
 - [ ] 业务测试、权限测试与状态流转测试
+
+## 更新记录
+
+| 日期 | 更新内容 | 提交 |
+|---|---|---|
+| 2026-12-20 | 工程初始化：Next.js 16、TypeScript、Tailwind CSS、shadcn/ui、Prisma 7、健康检查与基础脚本 | `37978a0` |
+| 2026-12-20 | 完成 Prisma 数据模型（14 张业务表、10 个枚举）与首次迁移 | `8c137c6` |
+| 2026-12-20 | 完成可重复执行种子数据、四个测试账号与演示业务数据 | `864be95` |
+| 2026-12-20 | 完成 Auth.js v5 登录、JWT 会话、退出、路由保护与按权限菜单 | `10d8175` |
 
 ## 文档与参考
 
