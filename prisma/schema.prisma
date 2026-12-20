@@ -1,8 +1,3 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
-// Get a free hosted Postgres database in seconds: `npx create-db`
-
 generator client {
   provider = "prisma-client"
   output   = "../src/generated/prisma"
@@ -10,4 +5,331 @@ generator client {
 
 datasource db {
   provider = "postgresql"
+}
+
+enum Role {
+  STUDENT
+  TEACHER
+  SAFETY_OFFICER
+  ADMIN
+}
+
+enum HazardLevel {
+  NORMAL
+  CONTROLLED
+  HIGH_RISK
+}
+
+enum UserStatus {
+  ACTIVE
+  DISABLED
+}
+
+enum BatchStatus {
+  IN_STOCK
+  EXHAUSTED
+  EXPIRED_LOCKED
+  DISPOSED
+}
+
+enum RequisitionStatus {
+  PENDING_TEACHER
+  PENDING_SAFETY
+  APPROVED
+  ISSUED
+  USED
+  REJECTED
+  CANCELLED
+}
+
+enum ApprovalAction {
+  APPROVE
+  REJECT
+}
+
+enum InventoryTxType {
+  INBOUND
+  REQUISITION_OUT
+  RETURN
+  SCRAP
+  ADJUST
+}
+
+enum WasteStatus {
+  GENERATED
+  TEMP_STORED
+  HANDED_OVER
+  DISPOSED
+}
+
+enum WarningLevel {
+  L1
+  L2
+  L3
+}
+
+enum AlertStatus {
+  OPEN
+  ACKNOWLEDGED
+  RESOLVED
+}
+
+model User {
+  id           String     @id @default(cuid())
+  username     String     @unique
+  passwordHash String
+  name         String
+  studentNo    String?    @unique
+  role         Role
+  department   String?
+  lab          String?
+  phone        String?
+  status       UserStatus @default(ACTIVE)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  keptBatches           Batch[]                @relation("BatchKeeper")
+  requisitions          Requisition[]          @relation("RequisitionApplicant")
+  approvals             ApprovalRecord[]       @relation("ApprovalApprover")
+  usageRecords          UsageRecord[]          @relation("UsageOperator")
+  handledWaste          WasteRecord[]          @relation("WasteHandler")
+  inventoryTransactions InventoryTransaction[] @relation("InventoryOperator")
+  handledAlerts         Alert[]                @relation("AlertHandler")
+  auditLogs             AuditLog[]             @relation("AuditUser")
+}
+
+model Chemical {
+  id                 String      @id @default(cuid())
+  code               String      @unique
+  name               String
+  casNo              String?
+  category           String
+  hazardLevel        HazardLevel
+  unit               String
+  spec               String?
+  storageCondition   String?
+  shelfLifeMonths    Int?
+  nearExpiryDays     Int         @default(30)
+  criticalExpiryDays Int         @default(7)
+  safeStock          Decimal?    @db.Decimal(12, 3)
+  remark             String?
+  enabled            Boolean     @default(true)
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
+
+  batches      Batch[]
+  requisitions Requisition[]
+}
+
+model Batch {
+  id                String      @id @default(cuid())
+  batchNo           String
+  chemicalId        String
+  productionDate    DateTime?
+  expiryDate        DateTime
+  inboundDate       DateTime
+  initialQuantity   Decimal     @db.Decimal(12, 3)
+  availableQuantity Decimal     @db.Decimal(12, 3)
+  unit              String
+  supplier          String?
+  storageLocation   String?
+  keeperId          String?
+  status            BatchStatus @default(IN_STOCK)
+  remark            String?
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  chemical              Chemical               @relation(fields: [chemicalId], references: [id], onDelete: Restrict)
+  keeper                User?                  @relation("BatchKeeper", fields: [keeperId], references: [id], onDelete: SetNull)
+  inventoryTransactions InventoryTransaction[]
+  requisitions          Requisition[]
+  alerts                Alert[]
+  wasteRecords          WasteRecord[]          @relation("WasteBatch")
+
+  @@unique([chemicalId, batchNo])
+  @@index([expiryDate])
+  @@index([status])
+}
+
+model InventoryTransaction {
+  id           String          @id @default(cuid())
+  batchId      String
+  type         InventoryTxType
+  /// 带符号数量：入库、退回为正，领用出库、报废为负
+  quantity     Decimal         @db.Decimal(12, 3)
+  balanceAfter Decimal         @db.Decimal(12, 3)
+  refType      String?
+  refId        String?
+  operatorId   String
+  remark       String?
+  createdAt    DateTime        @default(now())
+
+  batch    Batch @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  operator User  @relation("InventoryOperator", fields: [operatorId], references: [id], onDelete: Restrict)
+
+  @@index([batchId])
+  @@index([createdAt])
+}
+
+model Requisition {
+  id                 String            @id @default(cuid())
+  requisitionNo      String            @unique
+  applicantId        String
+  chemicalId         String
+  batchId            String
+  quantity           Decimal           @db.Decimal(12, 3)
+  unit               String
+  purpose            String
+  projectName        String?
+  expectedReturnDate DateTime?
+  status             RequisitionStatus @default(PENDING_TEACHER)
+  currentStep        Int               @default(1)
+  issuedAt           DateTime?
+  usedAt             DateTime?
+  rejectReason       String?
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  applicant       User             @relation("RequisitionApplicant", fields: [applicantId], references: [id], onDelete: Restrict)
+  chemical        Chemical         @relation(fields: [chemicalId], references: [id], onDelete: Restrict)
+  batch           Batch            @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  approvalRecords ApprovalRecord[]
+  usageRecord     UsageRecord?
+  wasteRecords    WasteRecord[]
+
+  @@index([status])
+  @@index([applicantId])
+  @@index([batchId])
+}
+
+model ApprovalRecord {
+  id            String         @id @default(cuid())
+  requisitionId String
+  step          Int
+  approverRole  Role
+  approverId    String
+  action        ApprovalAction
+  comment       String?
+  createdAt     DateTime       @default(now())
+
+  requisition Requisition @relation(fields: [requisitionId], references: [id], onDelete: Restrict)
+  approver    User        @relation("ApprovalApprover", fields: [approverId], references: [id], onDelete: Restrict)
+
+  @@unique([requisitionId, step])
+}
+
+model UsageRecord {
+  id               String   @id @default(cuid())
+  requisitionId    String   @unique
+  usedQuantity     Decimal  @db.Decimal(12, 3)
+  returnedQuantity Decimal  @default(0) @db.Decimal(12, 3)
+  usageDate        DateTime
+  operatorId       String
+  remark           String?
+  createdAt        DateTime @default(now())
+
+  requisition Requisition @relation(fields: [requisitionId], references: [id], onDelete: Restrict)
+  operator    User        @relation("UsageOperator", fields: [operatorId], references: [id], onDelete: Restrict)
+}
+
+model WasteRecord {
+  id              String      @id @default(cuid())
+  wasteNo         String      @unique
+  requisitionId   String?
+  batchId         String?
+  chemicalName    String
+  category        String
+  quantity        Decimal     @db.Decimal(12, 3)
+  unit            String
+  container       String?
+  generationDate  DateTime
+  storageLocation String?
+  status          WasteStatus @default(GENERATED)
+  handoverDate    DateTime?
+  disposalCompany String?
+  disposalMethod  String?
+  disposedAt      DateTime?
+  handlerId       String?
+  remark          String?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  requisition Requisition? @relation(fields: [requisitionId], references: [id], onDelete: SetNull)
+  batch       Batch?       @relation("WasteBatch", fields: [batchId], references: [id], onDelete: SetNull)
+  handler     User?        @relation("WasteHandler", fields: [handlerId], references: [id], onDelete: SetNull)
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  userName   String
+  role       Role
+  module     String
+  action     String
+  targetType String?
+  targetId   String?
+  detail     Json?
+  ip         String?
+  createdAt  DateTime @default(now())
+
+  user User? @relation("AuditUser", fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([userId])
+  @@index([module])
+}
+
+model Alert {
+  id         String       @id @default(cuid())
+  batchId    String
+  level      WarningLevel
+  status     AlertStatus  @default(OPEN)
+  message    String
+  detectedAt DateTime
+  handledBy  String?
+  handledAt  DateTime?
+  note       String?
+
+  batch   Batch @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  handler User? @relation("AlertHandler", fields: [handledBy], references: [id], onDelete: SetNull)
+
+  @@index([batchId, level, status])
+  @@index([status])
+}
+
+model ApprovalRule {
+  id            String      @id @default(cuid())
+  hazardLevel   HazardLevel @unique
+  /// 有序审批角色数组，例如 ["TEACHER", "SAFETY_OFFICER"]
+  approverRoles Json
+  remark        String?
+  enabled       Boolean     @default(true)
+}
+
+model QuotaRule {
+  id            String      @id @default(cuid())
+  hazardLevel   HazardLevel
+  role          Role
+  maxPerRequest Decimal     @db.Decimal(12, 3)
+  maxPerMonth   Decimal     @db.Decimal(12, 3)
+
+  @@unique([hazardLevel, role])
+}
+
+model Permission {
+  code        String  @id
+  name        String
+  module      String
+  description String?
+
+  rolePermissions RolePermission[]
+}
+
+model RolePermission {
+  role           Role
+  permissionCode String
+
+  permission Permission @relation(fields: [permissionCode], references: [code], onDelete: Restrict)
+
+  @@id([role, permissionCode])
 }
