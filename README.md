@@ -15,7 +15,7 @@
 
 项目以**全生命周期状态机**串联业务环节，以**批次级保质期分级预警**控制风险，以**分类分级 RBAC**约束操作行为，目标是实现“来源可循、使用可见、去向可溯、状态可控”。
 
-> 当前阶段：工程骨架、数据库模型与演示数据、登录认证与服务端会话已完成；各业务模块已建立菜单与占位页，具体功能正在逐步实现。
+> 当前阶段：工程骨架、数据库模型与演示数据、登录认证、服务端会话与 RBAC 后台管理已完成；化学品、批次、领用、审批、使用、废液等业务模块仍为占位页，具体功能正在逐步实现。
 
 ## 核心设计
 
@@ -110,12 +110,23 @@
 - 登录使用 Auth.js v5 的 Credentials Provider；密码通过 bcrypt 校验，登录失败统一提示“用户名或密码错误”。
 - 会话采用 JWT，保存 `userId`（`sub`）、`role`、`name`、`username`；会话 Cookie 设置 `httpOnly`、`sameSite=lax`，生产环境启用 `secure`。
 - 服务端统一封装位于 `src/lib/auth.ts`：`getCurrentUser()`、`requireUser()`、`requireRole(...roles)`、`requirePermission(code)`、`logout()`。
-- 路由保护由 `src/proxy.ts`（Next.js 16 中 middleware 的替代机制）与 `(dashboard)/layout.tsx` 共同完成；`/admin` 额外要求 `ADMIN` 角色。
+- 路由保护由 `src/proxy.ts`（Next.js 16 中 middleware 的替代机制）与 `(dashboard)/layout.tsx` 共同完成；`/admin` 额外要求拥有至少一个后台管理权限（`admin:user`、`admin:role`、`admin:rule`）。
 - 左侧菜单按 `RolePermission` 权限码展示；真正的权限校验在服务端完成，不依赖菜单隐藏。
+- RBAC 权限来源为 `Permission + RolePermission` 表，`src/lib/rbac.ts` 提供 `hasPermission()`、`can()`、`canRequisition()`、`canApproveStep()`、`getApprovalChain()`、`getInitialRequisitionStatus()` 与 `createRbac()`。
+- 角色权限码在进程内缓存 30 秒；后台保存角色权限后会立即使缓存失效，菜单与页面权限在重新渲染后生效。
+- 无权限访问页面时通过 `forbidden()` 渲染 403 页面，而不是静默失败或跳回工作台。
 - 后续新增的每个业务 Server Action 与 Route Handler 入口都必须调用 `requireUser` / `requireRole` / `requirePermission`。
 - 为兼容 Next.js 16.5.3 与 Auth.js 的会话读取及权限重定向行为，当前关闭 `cacheComponents`，采用常规动态服务端渲染。
 
-> 当前各业务模块页面为占位页，具体业务逻辑与业务 Service 将在后续步骤实现。
+> 当前化学品、批次、领用、审批、使用、废液、预警、报表、审计等业务页面仍为占位页，后台管理与认证模块已完成。
+
+## 后台管理（已实现）
+
+- `/admin/users`：用户搜索与分页、新增用户（用户名、姓名、学号、角色、院系/实验室、初始密码）、启用/禁用、重置密码；当前登录管理员不能被停用（前端禁用 + 服务端拦截），停用账号无法登录。
+- `/admin/permissions`：按角色勾选/取消权限码，覆盖化学品管理、批次入库、领用申请、审批、使用登记、废液处置、预警处置、报表导出、审计查看、用户管理、权限配置、规则配置等；管理员必须保留“权限配置”权限，避免自我锁死。
+- `/admin/rules`：维护 `ApprovalRule`（按危化品等级配置有序审批角色并预览审批链）与 `QuotaRule`（等级 × 角色的单次/月度额度，校验普通级 ≥ 管制级 ≥ 高危级）。
+- 后台所有写操作均写入 `AuditLog`，涉及新增/停用/启用用户、重置密码、更新角色权限、更新审批链与更新额度规则。
+- 领用申请与审批业务页面目前仍为占位页；`getApprovalChain()` / `canApproveStep()` 已按 `ApprovalRule` 动态解析，待领用模块实现后直接复用，因此“修改审批链后新建申请按新链条流转”的端到端验收需在领用模块完成后执行。
 
 ## 目录结构
 
@@ -125,6 +136,7 @@
 │  ├─ auth.ts                         # Auth.js 配置
 │  ├─ proxy.ts                        # 路由保护（Proxy）
 │  ├─ app/
+│  │  ├─ forbidden.tsx                # 403 页面
 │  │  ├─ (auth)/login/                # 登录页
 │  │  ├─ (dashboard)/
 │  │  │  ├─ layout.tsx                # 会话校验与后台布局
@@ -138,15 +150,26 @@
 │  │  │  ├─ warnings/                 # 过期预警
 │  │  │  ├─ reports/                  # 统计报表
 │  │  │  ├─ audit-logs/               # 审计日志
-│  │  │  └─ admin/                    # 后台管理
+│  │  │  └─ admin/
+│  │  │     ├─ page.tsx               # 后台管理入口
+│  │  │     ├─ users/                 # 用户管理
+│  │  │     ├─ permissions/           # 权限配置
+│  │  │     └─ rules/                 # 审批链与额度规则
 │  │  ├─ api/auth/[...nextauth]/      # Auth.js Route Handler
 │  │  └─ api/health/                  # 健康检查
-│  ├─ actions/auth.ts                 # 登录 Server Action
-│  ├─ components/{ui,layout,shared}/  # 组件
+│  ├─ actions/
+│  │  ├─ auth.ts                      # 登录 Server Action
+│  │  ├─ admin-users.ts               # 用户管理写操作
+│  │  ├─ admin-permissions.ts         # 权限配置写操作
+│  │  └─ admin-rules.ts               # 规则配置写操作
+│  ├─ components/{ui,layout,shared,admin}/ # 组件
 │  ├─ lib/
-│  │  ├─ auth.ts                      # 当前用户与权限校验封装
+│  │  ├─ auth.ts                      # 当前用户与服务端鉴权封装
 │  │  ├─ prisma.ts                    # Prisma Client 单例
+│  │  ├─ rbac.ts                      # 权限码、权限判定与等级维度函数
+│  │  ├─ audit.ts                     # 审计日志写入辅助
 │  │  ├─ role-labels.ts               # 角色中文名
+│  │  ├─ hazard-labels.ts             # 危化品等级中文名
 │  │  └─ {domain,services,validators}/ # 领域、服务与校验
 │  └─ types/next-auth.d.ts            # Auth.js 类型扩展
 ├─ prisma/
@@ -238,13 +261,18 @@ npm run dev
 - [x] Vitest 配置与健康检查测试
 - [x] Git 初始化、远程仓库与持续推送
 - [x] Auth.js v5 登录、JWT 会话、bcrypt 校验与退出
-- [x] Proxy + Dashboard Layout 双重路由保护，`/admin` 仅管理员可访问
+- [x] Proxy + Dashboard Layout 双重路由保护，`/admin` 需拥有后台管理权限
 - [x] 角色权限菜单与按角色工作台
 - [x] 权限码、角色权限、审批规则与额度规则初始化
+- [x] RBAC 权限模型：30 秒权限缓存、`hasPermission` / `can` / `canRequisition` / `canApproveStep` 等服务端函数
+- [x] `/admin/users` 用户管理页面（搜索、分页、新增、启用/禁用、重置密码、自停用拦截）
+- [x] `/admin/permissions` 角色权限配置页面与权限即时失效
+- [x] `/admin/rules` 审批链与额度规则配置页面
+- [x] 403 页面、权限菜单与后台写操作审计日志
 - [ ] 分类分级业务规则在所有领用审批服务中的完整落地
+- [ ] 新领用申请与多级审批流程的端到端页面
 - [ ] 全生命周期状态机与批次保质期预警
-- [ ] 化学品、批次、领用、审批、使用、废液、审计与报表模块
-- [ ] 用户、角色与审批规则后台管理页面
+- [ ] 化学品、批次、领用、审批、使用、废液、审计与报表业务模块
 - [ ] 业务测试、权限测试与状态流转测试
 
 ## 更新记录
@@ -255,6 +283,7 @@ npm run dev
 | 2026-12-20 | 完成 Prisma 数据模型（14 张业务表、10 个枚举）与首次迁移 | `8c137c6` |
 | 2026-12-20 | 完成可重复执行种子数据、四个测试账号与演示业务数据 | `864be95` |
 | 2026-12-20 | 完成 Auth.js v5 登录、JWT 会话、退出、路由保护与按权限菜单 | `10d8175` |
+| 2026-12-22 | 完成 RBAC 权限模型、30 秒权限缓存、403 页面与 `/admin/users`、`/admin/permissions`、`/admin/rules` 后台管理 | `b48ef6e` |
 
 ## 文档与参考
 
