@@ -177,7 +177,12 @@ export async function toggleUserStatusAction(formData: FormData): Promise<void> 
   await prisma.$transaction(async (tx) => {
     await tx.user.update({
       where: { id: target.id },
-      data: { status: nextStatus },
+      data: {
+        status: nextStatus,
+        ...(nextStatus === UserStatus.DISABLED
+          ? { sessionVersion: { increment: 1 } }
+          : {}),
+      },
     });
 
     await tx.auditLog.create({
@@ -234,7 +239,10 @@ export async function resetUserPasswordAction(
   await prisma.$transaction(async (tx) => {
     await tx.user.update({
       where: { id: target.id },
-      data: { passwordHash },
+      data: {
+        passwordHash,
+        sessionVersion: { increment: 1 },
+      },
     });
 
     await tx.auditLog.create({

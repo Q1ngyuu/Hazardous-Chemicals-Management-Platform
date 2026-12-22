@@ -1,0 +1,90 @@
+import {
+  ApprovalAction,
+  RequisitionStatus,
+  Role,
+  type BatchStatus,
+} from "@/generated/prisma/client";
+
+export const REQUISITION_TRANSITIONS: Record<
+  RequisitionStatus,
+  readonly RequisitionStatus[]
+> = {
+  [RequisitionStatus.PENDING_TEACHER]: [
+    RequisitionStatus.PENDING_SAFETY,
+    RequisitionStatus.APPROVED,
+    RequisitionStatus.REJECTED,
+    RequisitionStatus.CANCELLED,
+  ],
+  [RequisitionStatus.PENDING_SAFETY]: [
+    RequisitionStatus.PENDING_TEACHER,
+    RequisitionStatus.APPROVED,
+    RequisitionStatus.REJECTED,
+    RequisitionStatus.CANCELLED,
+  ],
+  [RequisitionStatus.APPROVED]: [
+    RequisitionStatus.ISSUED,
+    RequisitionStatus.CANCELLED,
+  ],
+  [RequisitionStatus.ISSUED]: [RequisitionStatus.USED],
+  [RequisitionStatus.USED]: [],
+  [RequisitionStatus.REJECTED]: [],
+  [RequisitionStatus.CANCELLED]: [],
+};
+
+export const BATCH_TRANSITIONS: Record<
+  BatchStatus,
+  readonly BatchStatus[]
+> = {
+  IN_STOCK: ["EXHAUSTED", "EXPIRED_LOCKED", "DISPOSED"],
+  EXHAUSTED: ["IN_STOCK", "DISPOSED"],
+  EXPIRED_LOCKED: ["DISPOSED"],
+  DISPOSED: [],
+};
+
+export function canTransitionRequisition(
+  from: RequisitionStatus,
+  to: RequisitionStatus,
+): boolean {
+  return REQUISITION_TRANSITIONS[from].includes(to);
+}
+
+export function assertRequisitionTransition(
+  from: RequisitionStatus,
+  to: RequisitionStatus,
+): void {
+  if (!canTransitionRequisition(from, to)) {
+    throw new Error(`不允许的领用状态流转：${from} → ${to}`);
+  }
+}
+
+export function statusForApprovalRole(role: Role): RequisitionStatus {
+  return role === Role.SAFETY_OFFICER
+    ? RequisitionStatus.PENDING_SAFETY
+    : RequisitionStatus.PENDING_TEACHER;
+}
+
+export function getStatusForCurrentStep(
+  chain: Role[],
+  currentStep: number,
+): RequisitionStatus {
+  const role = chain[currentStep - 1];
+  if (!role) {
+    return RequisitionStatus.APPROVED;
+  }
+  return statusForApprovalRole(role);
+}
+
+export function getNextRequisitionStatus(
+  chain: Role[],
+  currentStep: number,
+  action: ApprovalAction,
+): RequisitionStatus {
+  if (action === ApprovalAction.REJECT) {
+    return RequisitionStatus.REJECTED;
+  }
+
+  const nextRole = chain[currentStep];
+  return nextRole
+    ? statusForApprovalRole(nextRole)
+    : RequisitionStatus.APPROVED;
+}

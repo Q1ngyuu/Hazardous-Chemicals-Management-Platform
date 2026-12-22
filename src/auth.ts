@@ -64,6 +64,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             name: true,
             role: true,
             status: true,
+            sessionVersion: true,
             passwordHash: true,
           },
         });
@@ -85,6 +86,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           username: user.username,
           name: user.name,
           role: user.role,
+          sessionVersion: user.sessionVersion,
         };
       },
     }),
@@ -99,6 +101,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         token.username = user.username;
         token.role = user.role;
         token.name = user.name;
+        token.sessionVersion = user.sessionVersion;
       }
 
       return token;
@@ -109,6 +112,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         session.user.username = token.username ?? "";
         session.user.role = token.role ?? Role.STUDENT;
         session.user.name = token.name ?? "";
+        session.user.sessionVersion = token.sessionVersion ?? 0;
       }
 
       return session;

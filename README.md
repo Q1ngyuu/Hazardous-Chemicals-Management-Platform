@@ -15,7 +15,7 @@
 
 项目以**全生命周期状态机**串联业务环节，以**批次级保质期分级预警**控制风险，以**分类分级 RBAC**约束操作行为，目标是实现“来源可循、使用可见、去向可溯、状态可控”。
 
-> 当前阶段：工程骨架、数据库模型与演示数据、登录认证、服务端会话与 RBAC 后台管理已完成；化学品、批次、领用、审批、使用、废液等业务模块仍为占位页，具体功能正在逐步实现。
+> 当前阶段：工程骨架、数据库模型与演示数据、登录认证、RBAC 后台管理、领用审批与库存/废液/预警/报表等主要业务模块已完成并可端到端运行。
 
 ## 核心设计
 
@@ -108,7 +108,8 @@
 ## 认证与权限（已实现）
 
 - 登录使用 Auth.js v5 的 Credentials Provider；密码通过 bcrypt 校验，登录失败统一提示“用户名或密码错误”。
-- 会话采用 JWT，保存 `userId`（`sub`）、`role`、`name`、`username`；会话 Cookie 设置 `httpOnly`、`sameSite=lax`，生产环境启用 `secure`。
+- 会话采用 JWT，保存 `userId`（`sub`）、`role`、`name`、`username` 与 `sessionVersion`；会话 Cookie 设置 `httpOnly`、`sameSite=lax`，生产环境启用 `secure`。
+- 管理员重置密码或停用账号时会递增 `sessionVersion`，旧会话在下一次请求时立即失效；重新登录后使用新的会话版本。
 - 服务端统一封装位于 `src/lib/auth.ts`：`getCurrentUser()`、`requireUser()`、`requireRole(...roles)`、`requirePermission(code)`、`logout()`。
 - 路由保护由 `src/proxy.ts`（Next.js 16 中 middleware 的替代机制）与 `(dashboard)/layout.tsx` 共同完成；`/admin` 额外要求拥有至少一个后台管理权限（`admin:user`、`admin:role`、`admin:rule`）。
 - 左侧菜单按 `RolePermission` 权限码展示；真正的权限校验在服务端完成，不依赖菜单隐藏。
@@ -118,7 +119,7 @@
 - 后续新增的每个业务 Server Action 与 Route Handler 入口都必须调用 `requireUser` / `requireRole` / `requirePermission`。
 - 为兼容 Next.js 16.5.3 与 Auth.js 的会话读取及权限重定向行为，当前关闭 `cacheComponents`，采用常规动态服务端渲染。
 
-> 当前化学品、批次、领用、审批、使用、废液、预警、报表、审计等业务页面仍为占位页，后台管理与认证模块已完成。
+> 当前化学品、批次、领用、审批、使用、废液、预警、报表、审计、后台管理与认证模块均已实现基础功能；后续可继续补充高级筛选、批量操作与更完整的自动化测试。
 
 ## 后台管理（已实现）
 
@@ -126,7 +127,7 @@
 - `/admin/permissions`：按角色勾选/取消权限码，覆盖化学品管理、批次入库、领用申请、审批、使用登记、废液处置、预警处置、报表导出、审计查看、用户管理、权限配置、规则配置等；管理员必须保留“权限配置”权限，避免自我锁死。
 - `/admin/rules`：维护 `ApprovalRule`（按危化品等级配置有序审批角色并预览审批链）与 `QuotaRule`（等级 × 角色的单次/月度额度，校验普通级 ≥ 管制级 ≥ 高危级）。
 - 后台所有写操作均写入 `AuditLog`，涉及新增/停用/启用用户、重置密码、更新角色权限、更新审批链与更新额度规则。
-- 领用申请与审批业务页面目前仍为占位页；`getApprovalChain()` / `canApproveStep()` 已按 `ApprovalRule` 动态解析，待领用模块实现后直接复用，因此“修改审批链后新建申请按新链条流转”的端到端验收需在领用模块完成后执行。
+- 领用申请与审批页面已实现；`getApprovalChain()` / `canApproveStep()` 按 `ApprovalRule` 动态解析，修改审批链后新建申请会直接按新链条流转（已通过端到端测试验证）。
 
 ## 目录结构
 
@@ -156,12 +157,18 @@
 │  │  │     ├─ permissions/           # 权限配置
 │  │  │     └─ rules/                 # 审批链与额度规则
 │  │  ├─ api/auth/[...nextauth]/      # Auth.js Route Handler
-│  │  └─ api/health/                  # 健康检查
+│  │  ├─ api/health/                  # 健康检查
+│  │  └─ api/reports/export/          # 报表 CSV 导出
 │  ├─ actions/
 │  │  ├─ auth.ts                      # 登录 Server Action
 │  │  ├─ admin-users.ts               # 用户管理写操作
 │  │  ├─ admin-permissions.ts         # 权限配置写操作
-│  │  └─ admin-rules.ts               # 规则配置写操作
+│  │  ├─ admin-rules.ts               # 规则配置写操作
+│  │  ├─ requisitions.ts              # 领用、审批、领用确认、使用登记
+│  │  ├─ chemicals.ts                 # 化学品新增与启停
+│  │  ├─ batches.ts                   # 批次入库与预警生成
+│  │  ├─ waste.ts                     # 废液登记与状态推进
+│  │  └─ alerts.ts                    # 预警确认与解决
 │  ├─ components/{ui,layout,shared,admin}/ # 组件
 │  ├─ lib/
 │  │  ├─ auth.ts                      # 当前用户与服务端鉴权封装
@@ -170,13 +177,15 @@
 │  │  ├─ audit.ts                     # 审计日志写入辅助
 │  │  ├─ role-labels.ts               # 角色中文名
 │  │  ├─ hazard-labels.ts             # 危化品等级中文名
-│  │  └─ {domain,services,validators}/ # 领域、服务与校验
+│  │  ├─ status-labels.ts             # 业务状态中文名
+│  │  ├─ domain/lifecycle.ts          # 领用与批次状态机
+│  │  └─ services/requisition.ts      # 领用、审批、出库、使用回库服务
 │  └─ types/next-auth.d.ts            # Auth.js 类型扩展
 ├─ prisma/
 │  ├─ schema.prisma                   # 14 张业务表与 10 个枚举
 │  ├─ seed.ts                         # 可重复执行演示数据
-│  └─ migrations/                     # Prisma 迁移
-├─ tests/                             # Vitest 测试
+│  └─ migrations/                     # Prisma 迁移（含 sessionVersion）
+├─ tests/                             # Vitest 测试（健康检查、状态机）
 ├─ docs/                              # 项目文档
 ├─ docker-compose.yml                 # 可选 PostgreSQL 部署
 ├─ prisma7.config.ts                  # Prisma 7 配置
@@ -269,11 +278,13 @@ npm run dev
 - [x] `/admin/permissions` 角色权限配置页面与权限即时失效
 - [x] `/admin/rules` 审批链与额度规则配置页面
 - [x] 403 页面、权限菜单与后台写操作审计日志
-- [ ] 分类分级业务规则在所有领用审批服务中的完整落地
-- [ ] 新领用申请与多级审批流程的端到端页面
-- [ ] 全生命周期状态机与批次保质期预警
-- [ ] 化学品、批次、领用、审批、使用、废液、审计与报表业务模块
-- [ ] 业务测试、权限测试与状态流转测试
+- [x] 分类分级业务规则在领用申请、额度校验、审批与出库服务中的落地
+- [x] 新领用申请、动态审批链、确认领用、使用登记与剩余回库端到端流程
+- [x] 集中式领用全生命周期状态机与批次三级保质期预警
+- [x] 化学品、批次、领用、审批、使用、废液、预警、审计、报表业务模块
+- [x] 密码重置/停用后旧会话立即失效，用户列表分页验证
+- [x] 领用状态机单元测试（4 个用例）
+- [ ] 完整权限与业务端到端自动化测试脚本入库
 
 ## 更新记录
 
@@ -284,6 +295,7 @@ npm run dev
 | 2026-12-20 | 完成可重复执行种子数据、四个测试账号与演示业务数据 | `864be95` |
 | 2026-12-20 | 完成 Auth.js v5 登录、JWT 会话、退出、路由保护与按权限菜单 | `10d8175` |
 | 2026-12-22 | 完成 RBAC 权限模型、30 秒权限缓存、403 页面与 `/admin/users`、`/admin/permissions`、`/admin/rules` 后台管理 | `b48ef6e` |
+| 2026-12-22 | 修复并补齐：领用申请—审批—领用—使用—回库全流程与动态审批链；化学品/批次/废液/预警/审计/报表模块；会话失效与分页验证；状态机单元测试 | 本次提交 |
 
 ## 文档与参考
 

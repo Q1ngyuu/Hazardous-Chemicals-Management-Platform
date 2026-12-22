@@ -33,10 +33,15 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
       name: true,
       role: true,
       status: true,
+      sessionVersion: true,
     },
   });
 
-  if (!user || user.status !== UserStatus.ACTIVE) {
+  if (
+    !user ||
+    user.status !== UserStatus.ACTIVE ||
+    user.sessionVersion !== session.user.sessionVersion
+  ) {
     return null;
   }
 
