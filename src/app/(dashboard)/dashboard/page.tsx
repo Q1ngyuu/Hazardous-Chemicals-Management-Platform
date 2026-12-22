@@ -11,7 +11,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import type { Role } from "@/generated/prisma/client";
-import { requireUser } from "@/lib/auth";
+import { getUserPermissionCodes, requireUser } from "@/lib/auth";
 import { ROLE_LABELS } from "@/lib/role-labels";
 
 export const metadata: Metadata = {
@@ -20,23 +20,31 @@ export const metadata: Metadata = {
 
 const ROLE_ACTIONS: Record<
   Role,
-  Array<{ href: string; label: string; description: string }>
+  Array<{
+    href: string;
+    label: string;
+    description: string;
+    permissions: string[];
+  }>
 > = {
   STUDENT: [
     {
       href: "/requisitions",
       label: "我的领用申请",
       description: "查看领用进度与历史记录",
+      permissions: ["requisition:read"],
     },
     {
       href: "/usage",
       label: "使用登记",
       description: "登记实际用量与剩余回库",
+      permissions: ["usage:read"],
     },
     {
       href: "/waste",
       label: "废液登记",
       description: "登记实验废液的产生与暂存",
+      permissions: ["waste:read"],
     },
   ],
   TEACHER: [
@@ -44,16 +52,19 @@ const ROLE_ACTIONS: Record<
       href: "/approvals",
       label: "审批待办",
       description: "处理学生的危化品领用申请",
+      permissions: ["approval:read"],
     },
     {
       href: "/reports",
       label: "统计报表",
       description: "查看库存、领用与废液统计",
+      permissions: ["report:read"],
     },
     {
       href: "/warnings",
       label: "过期预警",
       description: "关注临期与过期批次",
+      permissions: ["warning:read"],
     },
   ],
   SAFETY_OFFICER: [
@@ -61,16 +72,19 @@ const ROLE_ACTIONS: Record<
       href: "/approvals",
       label: "安全复核",
       description: "复核管制级与高危级申请",
+      permissions: ["approval:read"],
     },
     {
       href: "/warnings",
       label: "预警处置",
       description: "处理临期、过期批次",
+      permissions: ["warning:read"],
     },
     {
       href: "/waste",
       label: "废液回收",
       description: "管理废液暂存、移交与处置",
+      permissions: ["waste:read"],
     },
   ],
   ADMIN: [
@@ -78,28 +92,29 @@ const ROLE_ACTIONS: Record<
       href: "/admin",
       label: "后台管理",
       description: "用户、角色权限与审批规则配置",
+      permissions: ["admin:user", "admin:role", "admin:rule"],
     },
     {
       href: "/audit-logs",
       label: "审计日志",
       description: "查看关键操作留痕",
+      permissions: ["audit:read"],
     },
     {
       href: "/reports",
       label: "统计报表",
       description: "查看平台运行数据",
+      permissions: ["report:read"],
     },
   ],
 };
 
-export default async function DashboardPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ error?: string }>;
-}) {
+export default async function DashboardPage() {
   const user = await requireUser();
-  const { error } = await searchParams;
-  const actions = ROLE_ACTIONS[user.role];
+  const granted = new Set(await getUserPermissionCodes(user.role));
+  const actions = ROLE_ACTIONS[user.role].filter((action) =>
+    action.permissions.some((permission) => granted.has(permission)),
+  );
 
   return (
     <div className="space-y-6">
@@ -109,15 +124,6 @@ export default async function DashboardPage({
           欢迎回来，{user.name}。请从下方快捷入口或左侧导航进入业务模块。
         </p>
       </div>
-
-      {error === "forbidden" ? (
-        <div
-          role="alert"
-          className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
-        >
-          当前账号无权访问该页面，如有疑问请联系管理员。
-        </div>
-      ) : null}
 
       <Card>
         <CardHeader>
@@ -151,9 +157,15 @@ export default async function DashboardPage({
         <div>
           <h2 className="text-base font-semibold">快捷入口</h2>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            以下入口根据当前角色展示
+            以下入口根据当前角色权限展示
           </p>
         </div>
+
+        {actions.length === 0 ? (
+          <p className="rounded-xl border bg-background p-4 text-sm text-muted-foreground">
+            当前账号暂无更多可用入口，请联系管理员检查角色权限。
+          </p>
+        ) : null}
 
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {actions.map((action) => (

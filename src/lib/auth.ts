@@ -1,9 +1,10 @@
 import { cache } from "react";
-import { redirect } from "next/navigation";
+import { forbidden, redirect } from "next/navigation";
 
 import { auth, signOut } from "@/auth";
 import { UserStatus, type Role } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
+import { getRolePermissionCodes, hasPermission } from "@/lib/rbac";
 
 export type CurrentUser = {
   id: string;
@@ -61,36 +62,42 @@ export async function requireUser(): Promise<CurrentUser> {
 }
 
 /**
- * 要求当前用户属于指定角色之一，否则返回工作台并提示无权限。
+ * 要求当前用户属于指定角色之一，否则渲染 403 页面。
  */
 export async function requireRole(...roles: Role[]): Promise<CurrentUser> {
   const user = await requireUser();
 
   if (!roles.includes(user.role)) {
-    redirect("/dashboard?error=forbidden");
+    forbidden();
   }
 
   return user;
 }
 
 /**
- * 要求当前用户拥有指定权限码，否则返回工作台并提示无权限。
+ * 要求当前用户拥有指定权限码，否则渲染 403 页面。
  */
 export async function requirePermission(code: string): Promise<CurrentUser> {
   const user = await requireUser();
 
-  const permission = await prisma.rolePermission.findUnique({
-    where: {
-      role_permissionCode: {
-        role: user.role,
-        permissionCode: code,
-      },
-    },
-    select: { permissionCode: true },
-  });
+  if (!(await hasPermission(user, code))) {
+    forbidden();
+  }
 
-  if (!permission) {
-    redirect("/dashboard?error=forbidden");
+  return user;
+}
+
+/**
+ * 要求当前用户至少拥有给定权限码之一，否则渲染 403 页面。
+ */
+export async function requireAnyPermission(
+  codes: string[],
+): Promise<CurrentUser> {
+  const user = await requireUser();
+  const granted = new Set(await getUserPermissionCodes(user.role));
+
+  if (!codes.some((code) => granted.has(code))) {
+    forbidden();
   }
 
   return user;
@@ -101,12 +108,8 @@ export async function requirePermission(code: string): Promise<CurrentUser> {
  * 真正的安全校验仍由 requirePermission / requireRole 在服务端完成。
  */
 export async function getUserPermissionCodes(role: Role): Promise<string[]> {
-  const permissions = await prisma.rolePermission.findMany({
-    where: { role },
-    select: { permissionCode: true },
-  });
-
-  return permissions.map((permission) => permission.permissionCode);
+  const permissions = await getRolePermissionCodes(role);
+  return [...permissions].sort();
 }
 
 /**

@@ -1,12 +1,16 @@
 import type { Metadata } from "next";
 
 import { ModulePlaceholder } from "@/components/shared/module-placeholder";
+import { requirePermission } from "@/lib/auth";
+import { PERMISSIONS } from "@/lib/rbac";
 
 export const metadata: Metadata = {
   title: "废液回收 | 实验室危险化学品管理平台",
 };
 
-export default function WastePage() {
+export default async function WastePage() {
+  await requirePermission(PERMISSIONS.WASTE_READ);
+
   return (
     <ModulePlaceholder
       title="废液回收"

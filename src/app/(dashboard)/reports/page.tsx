@@ -1,12 +1,16 @@
 import type { Metadata } from "next";
 
 import { ModulePlaceholder } from "@/components/shared/module-placeholder";
+import { requirePermission } from "@/lib/auth";
+import { PERMISSIONS } from "@/lib/rbac";
 
 export const metadata: Metadata = {
   title: "统计报表 | 实验室危险化学品管理平台",
 };
 
-export default function ReportsPage() {
+export default async function ReportsPage() {
+  await requirePermission(PERMISSIONS.REPORT_READ);
+
   return (
     <ModulePlaceholder
       title="统计报表"

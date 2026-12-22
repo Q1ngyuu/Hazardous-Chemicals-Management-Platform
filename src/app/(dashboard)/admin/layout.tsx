@@ -1,14 +1,18 @@
 import type { ReactNode } from "react";
 
-import { Role } from "@/generated/prisma/client";
-import { requireRole } from "@/lib/auth";
+import { requireAnyPermission } from "@/lib/auth";
+import { PERMISSIONS } from "@/lib/rbac";
 
 export default async function AdminLayout({
   children,
 }: {
   children: ReactNode;
 }) {
-  await requireRole(Role.ADMIN);
+  await requireAnyPermission([
+    PERMISSIONS.ADMIN_USER,
+    PERMISSIONS.ADMIN_ROLE,
+    PERMISSIONS.ADMIN_RULE,
+  ]);
 
   return children;
 }

@@ -23,7 +23,7 @@ type NavItem = {
   href: string;
   label: string;
   icon: LucideIcon;
-  permission: string | null;
+  permissions: string[];
 };
 
 const NAV_ITEMS: NavItem[] = [
@@ -31,67 +31,67 @@ const NAV_ITEMS: NavItem[] = [
     href: "/dashboard",
     label: "工作台",
     icon: LayoutDashboard,
-    permission: null,
+    permissions: [],
   },
   {
     href: "/chemicals",
     label: "化学品",
     icon: FlaskConical,
-    permission: "chemical:read",
+    permissions: ["chemical:read"],
   },
   {
     href: "/batches",
     label: "批次库存",
     icon: Package,
-    permission: "batch:read",
+    permissions: ["batch:read"],
   },
   {
     href: "/requisitions",
     label: "领用申请",
     icon: ClipboardList,
-    permission: "requisition:read",
+    permissions: ["requisition:read"],
   },
   {
     href: "/approvals",
     label: "审批待办",
     icon: ListChecks,
-    permission: "approval:read",
+    permissions: ["approval:read"],
   },
   {
     href: "/usage",
     label: "使用登记",
     icon: FilePenLine,
-    permission: "usage:read",
+    permissions: ["usage:read"],
   },
   {
     href: "/waste",
     label: "废液回收",
     icon: Recycle,
-    permission: "waste:read",
+    permissions: ["waste:read"],
   },
   {
     href: "/warnings",
     label: "过期预警",
     icon: Siren,
-    permission: "warning:read",
+    permissions: ["warning:read"],
   },
   {
     href: "/reports",
     label: "统计报表",
     icon: ChartColumn,
-    permission: "report:read",
+    permissions: ["report:read"],
   },
   {
     href: "/audit-logs",
     label: "审计日志",
     icon: ScrollText,
-    permission: "audit:read",
+    permissions: ["audit:read"],
   },
   {
     href: "/admin",
     label: "后台管理",
     icon: Settings,
-    permission: "admin:user",
+    permissions: ["admin:user", "admin:role", "admin:rule"],
   },
 ];
 
@@ -99,7 +99,9 @@ export function Sidebar({ permissionCodes }: { permissionCodes: string[] }) {
   const pathname = usePathname();
   const permissions = new Set(permissionCodes);
   const visibleItems = NAV_ITEMS.filter(
-    (item) => item.permission === null || permissions.has(item.permission),
+    (item) =>
+      item.permissions.length === 0 ||
+      item.permissions.some((permission) => permissions.has(permission)),
   );
 
   return (
