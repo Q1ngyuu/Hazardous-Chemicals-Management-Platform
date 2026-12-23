@@ -42,11 +42,12 @@ export async function createRequisitionAction(formData: FormData): Promise<void>
   const expectedReturnRaw = field(formData, "expectedReturnDate");
   const expectedReturnDate = parseDateField(expectedReturnRaw);
   if (expectedReturnRaw && !expectedReturnDate) {
-    redirect("/requisitions?error=预计归还日期格式无效");
+    redirect("/requisitions/new?error=预计归还日期格式无效");
   }
 
+  let requisition: { id: string };
   try {
-    await createRequisition({
+    requisition = await createRequisition({
       actor,
       batchId: field(formData, "batchId"),
       quantity: field(formData, "quantity"),
@@ -56,12 +57,15 @@ export async function createRequisitionAction(formData: FormData): Promise<void>
       ip: await getAuditIp(),
     });
   } catch (error) {
-    redirect(`/requisitions?error=${encodeURIComponent(errorMessage(error))}`);
+    redirect(
+      `/requisitions/new?error=${encodeURIComponent(errorMessage(error))}`,
+    );
   }
 
   revalidatePath("/requisitions");
+  revalidatePath(`/requisitions/${requisition.id}`);
   revalidatePath("/dashboard");
-  redirect("/requisitions?message=created");
+  redirect(`/requisitions/${requisition.id}?message=created`);
 }
 
 export async function cancelRequisitionAction(formData: FormData): Promise<void> {
@@ -78,13 +82,16 @@ export async function cancelRequisitionAction(formData: FormData): Promise<void>
       ip: await getAuditIp(),
     });
   } catch (error) {
-    redirect(`/requisitions?error=${encodeURIComponent(errorMessage(error))}`);
+    redirect(
+      `/requisitions/${id.data}?error=${encodeURIComponent(errorMessage(error))}`,
+    );
   }
 
   revalidatePath("/requisitions");
+  revalidatePath(`/requisitions/${id.data}`);
   revalidatePath("/approvals");
   revalidatePath("/dashboard");
-  redirect("/requisitions?message=cancelled");
+  redirect(`/requisitions/${id.data}?message=cancelled`);
 }
 
 export async function processApprovalAction(formData: FormData): Promise<void> {

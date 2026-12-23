@@ -338,29 +338,14 @@ async function canRequisitionForUser(
     return false;
   }
 
-  const [rule, quota] = await Promise.all([
-    prisma.approvalRule.findUnique({
-      where: { hazardLevel: chemical.hazardLevel },
-      select: { enabled: true },
-    }),
-    prisma.quotaRule.findUnique({
-      where: {
-        hazardLevel_role: {
-          hazardLevel: chemical.hazardLevel,
-          role: user.role,
-        },
-      },
-      select: { maxPerRequest: true, maxPerMonth: true },
-    }),
-  ]);
+  const rule = await prisma.approvalRule.findUnique({
+    where: { hazardLevel: chemical.hazardLevel },
+    select: { enabled: true },
+  });
 
-  if (!rule?.enabled || !quota) {
-    return false;
-  }
-
-  return (
-    Number(quota.maxPerRequest) > 0 && Number(quota.maxPerMonth) > 0
-  );
+  // 数量是否超额由领用服务结合 QuotaRule 与本月累计继续校验；
+  // 未配置 QuotaRule 时使用默认额度，不在这里直接拒绝。
+  return Boolean(rule?.enabled);
 }
 
 export async function canRequisition(

@@ -1,8 +1,5 @@
-import { randomUUID } from "node:crypto";
-
 import {
   endOfMonth,
-  format,
   startOfMonth,
 } from "date-fns";
 
@@ -12,21 +9,22 @@ import {
   InventoryTxType,
   RequisitionStatus,
   Role,
+  type Prisma,
 } from "@/generated/prisma/client";
 import { buildAuditData } from "@/lib/audit";
 import {
   assertRequisitionTransition,
   getNextRequisitionStatus,
   getStatusForCurrentStep,
-  canTransitionRequisition,
 } from "@/lib/domain/lifecycle";
+import { resolveQuota } from "@/lib/domain/quota";
 import { getRemainingDays } from "@/lib/domain/warning";
 import { prisma } from "@/lib/prisma";
 import {
   canApproveStep,
-  canRequisition,
-  getApprovalChain,
+  hasPermission,
   parseApproverRoles,
+  PERMISSIONS,
 } from "@/lib/rbac";
 import { BusinessError } from "@/lib/services/business-error";
 
@@ -63,6 +61,45 @@ function isExpired(expiryDate: Date): boolean {
   return getRemainingDays({ expiryDate }, new Date()) < 0;
 }
 
+const SHANGHAI_DATE_FORMATTER = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Shanghai",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+function getShanghaiDateStamp(date: Date): string {
+  const parts = SHANGHAI_DATE_FORMATTER.formatToParts(date);
+  const values = new Map(parts.map((part) => [part.type, part.value]));
+  return `${values.get("year")}${values.get("month")}${values.get("day")}`;
+}
+
+async function generateRequisitionNo(
+  tx: Prisma.TransactionClient,
+  now: Date,
+): Promise<string> {
+  const prefix = `RQ-${getShanghaiDateStamp(now)}-`;
+  const existing = await tx.requisition.findMany({
+    where: { requisitionNo: { startsWith: prefix } },
+    select: { requisitionNo: true },
+  });
+  const maxSequence = existing.reduce((max, item) => {
+    const sequence = Number(item.requisitionNo.slice(prefix.length));
+    return Number.isInteger(sequence) && sequence > max ? sequence : max;
+  }, 0);
+  return `${prefix}${String(maxSequence + 1).padStart(4, "0")}`;
+}
+
+function isRetryableTransactionError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    ((error as { code?: string }).code === "P2002" ||
+      (error as { code?: string }).code === "P2034")
+  );
+}
+
 export async function createRequisition(input: {
   actor: ServiceActor;
   batchId: string;
@@ -72,148 +109,183 @@ export async function createRequisition(input: {
   expectedReturnDate?: Date | null;
   ip: string;
 }) {
-  const batch = await prisma.batch.findUnique({
-    where: { id: input.batchId },
-    select: {
-      id: true,
-      batchNo: true,
-      chemicalId: true,
-      expiryDate: true,
-      availableQuantity: true,
-      status: true,
-    },
-  });
-  if (!batch) {
-    throw new BusinessError("批次不存在");
+  if (
+    !(await hasPermission(input.actor, PERMISSIONS.REQUISITION_CREATE))
+  ) {
+    throw new BusinessError("当前账号没有领用申请权限");
   }
 
-  const chemical = await prisma.chemical.findUnique({
-    where: { id: batch.chemicalId },
-    select: {
-      id: true,
-      name: true,
-      enabled: true,
-      hazardLevel: true,
-      unit: true,
-    },
-  });
-  if (!chemical || !chemical.enabled) {
-    throw new BusinessError("化学品不存在或已停用");
-  }
-  if (batch.status !== BatchStatus.IN_STOCK) {
-    throw new BusinessError("批次当前不可领用");
-  }
-  if (isExpired(batch.expiryDate)) {
-    throw new BusinessError("批次已过期，禁止新建领用");
-  }
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      return await prisma.$transaction(
+        async (tx) => {
+          const now = new Date();
+          const batch = await tx.batch.findUnique({
+            where: { id: input.batchId },
+            select: {
+              id: true,
+              batchNo: true,
+              chemicalId: true,
+              expiryDate: true,
+              availableQuantity: true,
+              status: true,
+            },
+          });
+          if (!batch) {
+            throw new BusinessError("批次不存在");
+          }
 
-  const quantity = parseDecimal3(input.quantity, "领用数量");
-  if (Number(quantity) > Number(batch.availableQuantity)) {
-    throw new BusinessError("批次可用库存不足");
-  }
+          const chemical = await tx.chemical.findUnique({
+            where: { id: batch.chemicalId },
+            select: {
+              id: true,
+              name: true,
+              enabled: true,
+              hazardLevel: true,
+              unit: true,
+            },
+          });
+          if (!chemical || !chemical.enabled) {
+            throw new BusinessError("化学品不存在或已停用");
+          }
+          if (batch.status !== BatchStatus.IN_STOCK) {
+            throw new BusinessError("该批次已锁定或不可领用");
+          }
+          if (isExpired(batch.expiryDate)) {
+            throw new BusinessError("该批次已过期，禁止新建领用");
+          }
 
-  if (!(await canRequisition(input.actor, chemical))) {
-    throw new BusinessError("当前账号不满足该化学品的领用条件");
-  }
+          const quantity = parseDecimal3(input.quantity, "领用数量");
+          if (Number(quantity) > Number(batch.availableQuantity)) {
+            throw new BusinessError(
+              `批次可用库存不足，当前可用 ${batch.availableQuantity.toFixed(3)} ${chemical.unit}`,
+            );
+          }
 
-  const quota = await prisma.quotaRule.findUnique({
-    where: {
-      hazardLevel_role: {
-        hazardLevel: chemical.hazardLevel,
-        role: input.actor.role,
-      },
-    },
-    select: { maxPerRequest: true, maxPerMonth: true },
-  });
-  if (!quota) {
-    throw new BusinessError("未配置该等级的领用额度规则");
-  }
+          const purpose = input.purpose.trim();
+          if (!purpose) {
+            throw new BusinessError("请填写领用用途");
+          }
 
-  const monthly = await prisma.requisition.aggregate({
-    _sum: { quantity: true },
-    where: {
-      applicantId: input.actor.id,
-      createdAt: {
-        gte: startOfMonth(new Date()),
-        lte: endOfMonth(new Date()),
-      },
-      status: {
-        in: [
-          RequisitionStatus.PENDING_TEACHER,
-          RequisitionStatus.PENDING_SAFETY,
-          RequisitionStatus.APPROVED,
-          RequisitionStatus.ISSUED,
-          RequisitionStatus.USED,
-        ],
-      },
-      chemical: { hazardLevel: chemical.hazardLevel },
-    },
-  });
+          const rule = await tx.approvalRule.findUnique({
+            where: { hazardLevel: chemical.hazardLevel },
+            select: { approverRoles: true, enabled: true },
+          });
+          if (!rule?.enabled) {
+            throw new BusinessError("该危化品等级尚未配置启用中的审批链");
+          }
+          const chain = parseApproverRoles(rule.approverRoles);
+          if (chain.length === 0) {
+            throw new BusinessError("该危化品等级尚未配置审批链");
+          }
 
-  const usedThisMonth = Number(monthly._sum.quantity ?? 0);
-  if (Number(quantity) > Number(quota.maxPerRequest)) {
-    throw new BusinessError("超过该等级的单次领用额度");
-  }
-  if (usedThisMonth + Number(quantity) > Number(quota.maxPerMonth)) {
-    throw new BusinessError("超过该等级的月度领用额度");
-  }
+          const quotaRule = await tx.quotaRule.findUnique({
+            where: {
+              hazardLevel_role: {
+                hazardLevel: chemical.hazardLevel,
+                role: input.actor.role,
+              },
+            },
+            select: { maxPerRequest: true, maxPerMonth: true },
+          });
+          const quota = resolveQuota(chemical.hazardLevel, quotaRule);
+          if (Number(quantity) > quota.maxPerRequest) {
+            throw new BusinessError(
+              quota.isDefault
+                ? `未配置额度规则，按默认单次额度 ${quota.maxPerRequest.toFixed(3)} ${chemical.unit} 校验，本次申请超限`
+                : `超过该等级的单次领用额度（上限 ${quota.maxPerRequest.toFixed(3)} ${chemical.unit}）`,
+            );
+          }
 
-  const chain = await getApprovalChain(chemical.hazardLevel);
-  if (chain.length === 0) {
-    throw new BusinessError("该危化品等级尚未配置审批链");
-  }
+          // 本月本人同危险等级、非 REJECTED/CANCELLED 的申请数量之和。
+          const monthly = await tx.requisition.aggregate({
+            _sum: { quantity: true },
+            where: {
+              applicantId: input.actor.id,
+              createdAt: {
+                gte: startOfMonth(now),
+                lte: endOfMonth(now),
+              },
+              status: {
+                notIn: [
+                  RequisitionStatus.REJECTED,
+                  RequisitionStatus.CANCELLED,
+                ],
+              },
+              chemical: { hazardLevel: chemical.hazardLevel },
+            },
+          });
 
-  const status = getStatusForCurrentStep(chain, 1);
-  const purpose = input.purpose.trim();
-  if (!purpose) {
-    throw new BusinessError("请填写领用用途");
-  }
+          const usedThisMonth = Number(monthly._sum.quantity ?? 0);
+          if (usedThisMonth + Number(quantity) > quota.maxPerMonth) {
+            throw new BusinessError(
+              quota.isDefault
+                ? `未配置额度规则，按默认月度额度 ${quota.maxPerMonth.toFixed(3)} ${chemical.unit} 校验，本月已用 ${usedThisMonth.toFixed(3)}，本次申请超限`
+                : `超过该等级的月度领用额度（本月已用 ${usedThisMonth.toFixed(3)}，上限 ${quota.maxPerMonth.toFixed(3)} ${chemical.unit}）`,
+            );
+          }
 
-  const requisitionNo = `RQ-${format(new Date(), "yyyyMMddHHmmss")}-${randomUUID()
-    .slice(0, 6)
-    .toUpperCase()}`;
+          const status = getStatusForCurrentStep(chain, 1);
+          const requisitionNo = await generateRequisitionNo(tx, now);
 
-  return prisma.$transaction(async (tx) => {
-    const requisition = await tx.requisition.create({
-      data: {
-        requisitionNo,
-        applicantId: input.actor.id,
-        chemicalId: chemical.id,
-        batchId: batch.id,
-        quantity,
-        unit: chemical.unit,
-        purpose,
-        projectName: input.projectName?.trim() || null,
-        expectedReturnDate: input.expectedReturnDate ?? null,
-        status,
-        currentStep: 1,
-      },
-      select: { id: true, requisitionNo: true, status: true },
-    });
+          const requisition = await tx.requisition.create({
+            data: {
+              requisitionNo,
+              applicantId: input.actor.id,
+              chemicalId: chemical.id,
+              batchId: batch.id,
+              quantity,
+              unit: chemical.unit,
+              purpose,
+              projectName: input.projectName?.trim() || null,
+              expectedReturnDate: input.expectedReturnDate ?? null,
+              status,
+              currentStep: 1,
+            },
+            select: { id: true, requisitionNo: true, status: true },
+          });
 
-    await tx.auditLog.create({
-      data: buildAuditData(
-        {
-          actor: input.actor,
-          module: "Requisition",
-          action: "提交领用申请",
-          targetType: "Requisition",
-          targetId: requisition.id,
-          detail: {
-            requisitionNo: requisition.requisitionNo,
-            chemical: chemical.name,
-            batchNo: batch.batchNo,
-            quantity,
-            unit: chemical.unit,
-            initialStatus: status,
-          },
+          await tx.auditLog.create({
+            data: buildAuditData(
+              {
+                actor: input.actor,
+                module: "Requisition",
+                action: "提交领用申请",
+                targetType: "Requisition",
+                targetId: requisition.id,
+                detail: {
+                  requisitionNo: requisition.requisitionNo,
+                  chemical: chemical.name,
+                  batchNo: batch.batchNo,
+                  quantity,
+                  unit: chemical.unit,
+                  initialStatus: status,
+                  quotaIsDefault: quota.isDefault,
+                  maxPerRequest: quota.maxPerRequest,
+                  maxPerMonth: quota.maxPerMonth,
+                  usedThisMonth,
+                },
+              },
+              input.ip,
+            ),
+          });
+
+          return requisition;
         },
-        input.ip,
-      ),
-    });
+        { isolationLevel: "Serializable" },
+      );
+    } catch (error) {
+      if (isRetryableTransactionError(error) && attempt < 4) {
+        continue;
+      }
+      if (isRetryableTransactionError(error)) {
+        throw new BusinessError("申请号生成冲突，请稍后重试");
+      }
+      throw error;
+    }
+  }
 
-    return requisition;
-  });
+  throw new BusinessError("申请提交失败，请稍后重试");
 }
 
 export async function cancelRequisition(input: {
@@ -233,14 +305,14 @@ export async function cancelRequisition(input: {
   if (!requisition) {
     throw new BusinessError("领用申请不存在");
   }
-  if (
-    requisition.applicantId !== input.actor.id &&
-    input.actor.role !== Role.ADMIN
-  ) {
-    throw new BusinessError("只能取消自己的领用申请");
+  if (requisition.applicantId !== input.actor.id) {
+    throw new BusinessError("只能撤回自己的领用申请");
   }
-  if (!canTransitionRequisition(requisition.status, RequisitionStatus.CANCELLED)) {
-    throw new BusinessError("当前状态不能取消");
+  if (
+    requisition.status !== RequisitionStatus.PENDING_TEACHER &&
+    requisition.status !== RequisitionStatus.PENDING_SAFETY
+  ) {
+    throw new BusinessError("只能撤回待审批状态的领用申请");
   }
 
   await prisma.$transaction(async (tx) => {
@@ -253,7 +325,7 @@ export async function cancelRequisition(input: {
         {
           actor: input.actor,
           module: "Requisition",
-          action: "取消领用申请",
+          action: "撤回领用申请",
           targetType: "Requisition",
           targetId: requisition.id,
           detail: { requisitionNo: requisition.requisitionNo },
