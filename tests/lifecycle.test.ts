@@ -61,6 +61,19 @@ describe("领用申请状态机", () => {
     ).toBe(RequisitionStatus.APPROVED);
   });
 
+  it("审批链显式包含管理员时，进入待管理员审批", () => {
+    const chain = [Role.TEACHER, Role.ADMIN];
+    expect(getStatusForCurrentStep(chain, 2)).toBe(
+      RequisitionStatus.PENDING_ADMIN,
+    );
+    expect(
+      getNextRequisitionStatus(chain, 1, ApprovalAction.APPROVE),
+    ).toBe(RequisitionStatus.PENDING_ADMIN);
+    expect(
+      getNextRequisitionStatus(chain, 2, ApprovalAction.APPROVE),
+    ).toBe(RequisitionStatus.APPROVED);
+  });
+
   it("驳回只能从审批中状态进入，已通过后不能回退", () => {
     expect(
       getNextRequisitionStatus(

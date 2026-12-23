@@ -2,10 +2,9 @@ import type { Metadata } from "next";
 import { format } from "date-fns";
 import { ListChecks, PackageCheck } from "lucide-react";
 
-import {
-  issueRequisitionAction,
-  processApprovalAction,
-} from "@/actions/requisitions";
+import { issueRequisitionAction } from "@/actions/requisitions";
+import { ApprovalActions } from "@/components/approvals/approval-actions";
+import { ActionToast } from "@/components/shared/action-toast";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -15,20 +14,16 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import {
-  ApprovalAction,
-  RequisitionStatus,
-} from "@/generated/prisma/client";
+import { RequisitionStatus, Role } from "@/generated/prisma/client";
 import { requirePermission } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import {
-  canApproveStep,
   hasPermission,
   PERMISSIONS,
 } from "@/lib/rbac";
+import { listApprovalTodos } from "@/lib/services/requisition-query.service";
+import { ROLE_LABELS } from "@/lib/role-labels";
 import { REQUISITION_STATUS_LABELS } from "@/lib/status-labels";
-import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = {
   title: "审批待办 | 实验室危险化学品管理平台",
@@ -63,81 +58,46 @@ export default async function ApprovalsPage({
   const flash = getFlash(params.message, params.error);
   const canIssue = await hasPermission(user, PERMISSIONS.APPROVAL_SAFETY);
 
-  const [pending, approved, rules] = await Promise.all([
-    prisma.requisition.findMany({
-      where: {
-        status: {
-          in: [
-            RequisitionStatus.PENDING_TEACHER,
-            RequisitionStatus.PENDING_SAFETY,
-          ],
-        },
-      },
-      orderBy: { createdAt: "asc" },
-      select: {
-        id: true,
-        requisitionNo: true,
-        currentStep: true,
-        status: true,
-        quantity: true,
-        unit: true,
-        purpose: true,
-        createdAt: true,
-        applicant: { select: { name: true } },
-        chemical: { select: { name: true, hazardLevel: true } },
-        batch: { select: { batchNo: true } },
-      },
-    }),
-    prisma.requisition.findMany({
-      where: { status: RequisitionStatus.APPROVED },
-      orderBy: { updatedAt: "asc" },
-      select: {
-        id: true,
-        requisitionNo: true,
-        quantity: true,
-        unit: true,
-        purpose: true,
-        applicant: { select: { name: true } },
-        chemical: { select: { name: true } },
-        batch: { select: { batchNo: true } },
-      },
-    }),
-    prisma.approvalRule.findMany({
-      select: { hazardLevel: true, approverRoles: true, enabled: true },
-    }),
+  const [todos, approved] = await Promise.all([
+    listApprovalTodos(user),
+    canIssue
+      ? prisma.requisition.findMany({
+          where: { status: RequisitionStatus.APPROVED },
+          orderBy: { updatedAt: "asc" },
+          select: {
+            id: true,
+            requisitionNo: true,
+            quantity: true,
+            unit: true,
+            purpose: true,
+            applicant: { select: { name: true } },
+            chemical: { select: { name: true } },
+            batch: { select: { batchNo: true } },
+          },
+        })
+      : Promise.resolve([]),
   ]);
-
-  const ruleMap = new Map(rules.map((rule) => [rule.hazardLevel, rule]));
-  const pendingWithAccess = await Promise.all(
-    pending.map(async (requisition) => {
-      const rule = ruleMap.get(requisition.chemical.hazardLevel);
-      const canApprove = rule
-        ? await canApproveStep(rule, requisition.currentStep, user)
-        : false;
-      return { ...requisition, canApprove };
-    }),
-  );
 
   return (
     <div className="space-y-6">
+      {flash ? (
+        <ActionToast
+          key={`${flash.tone}-${flash.text}`}
+          tone={flash.tone}
+          message={flash.text}
+        />
+      ) : null}
+
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">审批待办</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          按当前审批链处理待审批申请；安全员或管理员可对已通过的申请确认领用出库。
+          仅展示当前角色可审批且状态与审批链当前步骤匹配的待办，按提交时间从早到晚排列。
         </p>
       </div>
 
-      {flash ? (
-        <div
-          role="alert"
-          className={cn(
-            "rounded-lg border px-4 py-3 text-sm",
-            flash.tone === "success"
-              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
-              : "border-destructive/30 bg-destructive/10 text-destructive",
-          )}
-        >
-          {flash.text}
+      {user.role === Role.ADMIN ? (
+        <div className="rounded-lg border border-blue-500/30 bg-blue-500/10 px-4 py-3 text-sm text-blue-700 dark:text-blue-400">
+          管理员默认只读，不能替代教师/安全员审批；仅当审批链显式配置了管理员步骤时，才会出现管理员待办。
         </div>
       ) : null}
 
@@ -145,23 +105,26 @@ export default async function ApprovalsPage({
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <ListChecks className="size-4" />
-            待审批申请
+            待我审批
+            <Badge variant="outline">{todos.length} 条</Badge>
           </CardTitle>
           <CardDescription>
-            只有当前步骤对应的审批角色且拥有对应审批权限时才会显示审批按钮。
+            审批人不能审批自己提交的申请；同一申请不能被重复审批。
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          {pendingWithAccess.length === 0 ? (
-            <p className="text-sm text-muted-foreground">暂无待审批申请。</p>
+          {todos.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              当前没有您可审批的待办。
+            </p>
           ) : (
-            pendingWithAccess.map((requisition) => (
+            todos.map((requisition) => (
               <div
                 key={requisition.id}
                 className="rounded-lg border p-4"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-xs text-muted-foreground">
                         {requisition.requisitionNo}
@@ -169,62 +132,30 @@ export default async function ApprovalsPage({
                       <Badge variant="secondary">
                         {REQUISITION_STATUS_LABELS[requisition.status]}
                       </Badge>
+                      <Badge variant="outline">
+                        第 {requisition.currentStep} / {requisition.totalSteps} 步
+                      </Badge>
                       <span className="text-xs text-muted-foreground">
-                        第 {requisition.currentStep} 步
+                        当前待{" "}
+                        {ROLE_LABELS[requisition.currentApproverRole]}审批
                       </span>
                     </div>
                     <p className="font-medium">
-                      {requisition.chemical.name} · {requisition.batch.batchNo}
+                      {requisition.chemicalName} · {requisition.batchNo}
                     </p>
                     <p className="text-sm text-muted-foreground">
-                      申请人：{requisition.applicant.name} · 数量{" "}
-                      {requisition.quantity.toFixed(3)} {requisition.unit} ·
-                      用途：{requisition.purpose}
+                      申请人：{requisition.applicantName} · 数量{" "}
+                      {requisition.quantity} {requisition.unit} · 用途：
+                      {requisition.purpose}
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      提交时间：{format(requisition.createdAt, "yyyy-MM-dd HH:mm")}
+                      提交时间：
+                      {format(requisition.createdAt, "yyyy-MM-dd HH:mm")}
                     </p>
                   </div>
                 </div>
 
-                {requisition.canApprove ? (
-                  <form
-                    action={processApprovalAction}
-                    className="mt-4 flex flex-wrap items-center gap-2"
-                  >
-                    <input
-                      type="hidden"
-                      name="requisitionId"
-                      value={requisition.id}
-                    />
-                    <Input
-                      name="comment"
-                      placeholder="审批意见（驳回时可填写原因）"
-                      className="h-8 w-full sm:w-72"
-                    />
-                    <Button
-                      type="submit"
-                      name="action"
-                      value={ApprovalAction.APPROVE}
-                      size="sm"
-                    >
-                      通过
-                    </Button>
-                    <Button
-                      type="submit"
-                      name="action"
-                      value={ApprovalAction.REJECT}
-                      size="sm"
-                      variant="destructive"
-                    >
-                      驳回
-                    </Button>
-                  </form>
-                ) : (
-                  <p className="mt-3 text-xs text-muted-foreground">
-                    当前账号不是该步骤的审批人，等待对应角色处理。
-                  </p>
-                )}
+                <ApprovalActions requisitionId={requisition.id} />
               </div>
             ))
           )}

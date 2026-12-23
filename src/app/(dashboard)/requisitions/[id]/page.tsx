@@ -95,7 +95,7 @@ export default async function RequisitionDetailPage({
       description: `申请人：${requisition.applicantName}`,
     },
     ...requisition.approvals.map((approval) => ({
-      label: `${ROLE_LABELS[approval.approverRole]}${APPROVAL_ACTION_LABELS[approval.action]}`,
+      label: `第 ${approval.step} 步 · ${ROLE_LABELS[approval.approverRole]}审批${APPROVAL_ACTION_LABELS[approval.action]}`,
       time: approval.createdAt,
       description: [
         `审批人：${approval.approverName}`,
@@ -267,6 +267,14 @@ export default async function RequisitionDetailPage({
               <div>
                 <dt className="text-xs text-muted-foreground">审批进度</dt>
                 <dd className="mt-1 text-sm">{requisition.progress}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted-foreground">当前待谁审批</dt>
+                <dd className="mt-1 text-sm">
+                  {requisition.currentApproverRole
+                    ? ROLE_LABELS[requisition.currentApproverRole]
+                    : "-"}
+                </dd>
               </div>
             </dl>
           </CardContent>

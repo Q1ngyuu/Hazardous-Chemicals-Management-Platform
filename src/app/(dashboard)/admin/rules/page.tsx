@@ -162,7 +162,7 @@ export default async function AdminRulesPage({
               审批链配置
             </CardTitle>
             <CardDescription>
-              审批角色仅支持教师与安全员；第 2 步可以留空表示单级审批。
+              审批角色支持教师、安全员与管理员；第 2 步可以留空表示单级审批。
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -190,6 +190,7 @@ export default async function AdminRulesPage({
                     >
                       <option value={Role.TEACHER}>教师</option>
                       <option value={Role.SAFETY_OFFICER}>安全员</option>
+                      <option value={Role.ADMIN}>管理员</option>
                     </select>
                   </div>
                   <div className="space-y-1.5">
@@ -205,6 +206,7 @@ export default async function AdminRulesPage({
                       <option value="">无（结束审批）</option>
                       <option value={Role.TEACHER}>教师</option>
                       <option value={Role.SAFETY_OFFICER}>安全员</option>
+                      <option value={Role.ADMIN}>管理员</option>
                     </select>
                   </div>
                 </div>

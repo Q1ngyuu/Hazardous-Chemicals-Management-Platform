@@ -12,6 +12,7 @@ import {
   type Prisma,
 } from "@/generated/prisma/client";
 import { resolveQuota } from "@/lib/domain/quota";
+import { statusForApprovalRole } from "@/lib/domain/lifecycle";
 import {
   getRemainingDays,
   getWarningLevel,
@@ -21,7 +22,10 @@ import {
   HAZARD_LEVELS,
 } from "@/lib/hazard-labels";
 import { prisma } from "@/lib/prisma";
-import { parseApproverRoles } from "@/lib/rbac";
+import {
+  canApproveStep,
+  parseApproverRoles,
+} from "@/lib/rbac";
 
 export type RequisitionViewer = {
   id: string;
@@ -68,6 +72,26 @@ export type RequisitionListItem = {
   currentStep: number;
   totalSteps: number;
   progress: string;
+  currentApproverRole: Role | null;
+  quantity: string;
+  unit: string;
+  purpose: string;
+  createdAt: Date;
+  applicantName: string;
+  chemicalName: string;
+  chemicalCode: string;
+  chemicalHazardLevel: HazardLevel;
+  batchNo: string;
+};
+
+export type ApprovalTodoItem = {
+  id: string;
+  requisitionNo: string;
+  status: RequisitionStatus;
+  currentStep: number;
+  totalSteps: number;
+  progress: string;
+  currentApproverRole: Role;
   quantity: string;
   unit: string;
   purpose: string;
@@ -95,6 +119,7 @@ export type RequisitionDetail = {
   currentStep: number;
   totalSteps: number;
   progress: string;
+  currentApproverRole: Role | null;
   quantity: string;
   unit: string;
   purpose: string;
@@ -375,6 +400,10 @@ export async function listRequisitionsForViewer(input: {
     items: requisitions.map((requisition) => {
       const chain = chains.get(requisition.chemical.hazardLevel) ?? [];
       const totalSteps = chain.length;
+      const isPending =
+        requisition.status === RequisitionStatus.PENDING_TEACHER ||
+        requisition.status === RequisitionStatus.PENDING_SAFETY ||
+        requisition.status === RequisitionStatus.PENDING_ADMIN;
       return {
         id: requisition.id,
         requisitionNo: requisition.requisitionNo,
@@ -382,6 +411,9 @@ export async function listRequisitionsForViewer(input: {
         currentStep: requisition.currentStep,
         totalSteps,
         progress: progressFor(requisition.currentStep, totalSteps),
+        currentApproverRole: isPending
+          ? (chain[requisition.currentStep - 1] ?? null)
+          : null,
         quantity: requisition.quantity.toFixed(3),
         unit: requisition.unit,
         purpose: requisition.purpose,
@@ -394,6 +426,100 @@ export async function listRequisitionsForViewer(input: {
       };
     }),
   };
+}
+
+export async function listApprovalTodos(
+  actor: RequisitionViewer,
+): Promise<ApprovalTodoItem[]> {
+  const [rules, pending] = await Promise.all([
+    prisma.approvalRule.findMany({
+      select: { hazardLevel: true, approverRoles: true, enabled: true },
+    }),
+    prisma.requisition.findMany({
+      where: {
+        status: {
+          in: [
+            RequisitionStatus.PENDING_TEACHER,
+            RequisitionStatus.PENDING_SAFETY,
+            RequisitionStatus.PENDING_ADMIN,
+          ],
+        },
+      },
+      orderBy: { createdAt: "asc" },
+      select: {
+        id: true,
+        requisitionNo: true,
+        applicantId: true,
+        status: true,
+        currentStep: true,
+        quantity: true,
+        unit: true,
+        purpose: true,
+        createdAt: true,
+        applicant: { select: { name: true } },
+        chemical: {
+          select: { name: true, code: true, hazardLevel: true },
+        },
+        batch: { select: { batchNo: true } },
+      },
+    }),
+  ]);
+
+  const ruleMap = new Map(
+    rules.map((rule) => [rule.hazardLevel, rule]),
+  );
+  const todos: ApprovalTodoItem[] = [];
+
+  for (const requisition of pending) {
+    const rule = ruleMap.get(requisition.chemical.hazardLevel);
+    if (!rule || !rule.enabled) {
+      continue;
+    }
+    const chain = parseApproverRoles(rule.approverRoles);
+    const expectedRole = chain[requisition.currentStep - 1];
+    if (!expectedRole) {
+      continue;
+    }
+    if (statusForApprovalRole(expectedRole) !== requisition.status) {
+      continue;
+    }
+    if (expectedRole !== actor.role) {
+      continue;
+    }
+    if (requisition.applicantId === actor.id) {
+      continue;
+    }
+    if (
+      !(await canApproveStep(
+        rule,
+        requisition.currentStep,
+        actor,
+      ))
+    ) {
+      continue;
+    }
+
+    todos.push({
+      id: requisition.id,
+      requisitionNo: requisition.requisitionNo,
+      status: requisition.status,
+      currentStep: requisition.currentStep,
+      totalSteps: chain.length,
+      progress: progressFor(requisition.currentStep, chain.length),
+      currentApproverRole: expectedRole,
+      quantity: requisition.quantity.toFixed(3),
+      unit: requisition.unit,
+      purpose: requisition.purpose,
+      createdAt: requisition.createdAt,
+      applicantName: requisition.applicant.name,
+      chemicalName: requisition.chemical.name,
+      chemicalCode: requisition.chemical.code,
+      chemicalHazardLevel: requisition.chemical.hazardLevel,
+      batchNo: requisition.batch.batchNo,
+    });
+  }
+
+  return todos;
 }
 
 export async function getRequisitionDetailForViewer(
@@ -490,6 +616,10 @@ export async function getRequisitionDetailForViewer(
   }
 
   const totalSteps = chain.length;
+  const isPending =
+    requisition.status === RequisitionStatus.PENDING_TEACHER ||
+    requisition.status === RequisitionStatus.PENDING_SAFETY ||
+    requisition.status === RequisitionStatus.PENDING_ADMIN;
   return {
     canView: true,
     id: requisition.id,
@@ -498,6 +628,9 @@ export async function getRequisitionDetailForViewer(
     currentStep: requisition.currentStep,
     totalSteps,
     progress: progressFor(requisition.currentStep, totalSteps),
+    currentApproverRole: isPending
+      ? (chain[requisition.currentStep - 1] ?? null)
+      : null,
     quantity: requisition.quantity.toFixed(3),
     unit: requisition.unit,
     purpose: requisition.purpose,

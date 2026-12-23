@@ -20,6 +20,10 @@ import {
 const idSchema = z.string().min(1);
 const actionSchema = z.enum([ApprovalAction.APPROVE, ApprovalAction.REJECT]);
 
+export type ApprovalActionState = {
+  error: string | null;
+};
+
 function errorMessage(error: unknown): string {
   return error instanceof BusinessError ? error.message : "操作失败，请稍后重试";
 }
@@ -94,12 +98,16 @@ export async function cancelRequisitionAction(formData: FormData): Promise<void>
   redirect(`/requisitions/${id.data}?message=cancelled`);
 }
 
-export async function processApprovalAction(formData: FormData): Promise<void> {
+export async function processApprovalAction(
+  prevState: ApprovalActionState,
+  formData: FormData,
+): Promise<ApprovalActionState> {
+  void prevState;
   const actor = await requirePermission(PERMISSIONS.APPROVAL_READ);
   const id = idSchema.safeParse(formData.get("requisitionId"));
   const action = actionSchema.safeParse(formData.get("action"));
   if (!id.success || !action.success) {
-    redirect("/approvals?error=请求参数无效");
+    return { error: "请求参数无效" };
   }
 
   try {
@@ -111,11 +119,12 @@ export async function processApprovalAction(formData: FormData): Promise<void> {
       ip: await getAuditIp(),
     });
   } catch (error) {
-    redirect(`/approvals?error=${encodeURIComponent(errorMessage(error))}`);
+    return { error: errorMessage(error) };
   }
 
   revalidatePath("/approvals");
   revalidatePath("/requisitions");
+  revalidatePath(`/requisitions/${id.data}`);
   revalidatePath("/dashboard");
 
   if (action.data === ApprovalAction.REJECT) {

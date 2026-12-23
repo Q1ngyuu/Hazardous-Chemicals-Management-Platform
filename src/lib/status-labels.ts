@@ -11,6 +11,7 @@ import type { ComputedWarningLevel } from "@/lib/domain/warning";
 export const REQUISITION_STATUS_LABELS: Record<RequisitionStatus, string> = {
   PENDING_TEACHER: "待教师审批",
   PENDING_SAFETY: "待安全员复核",
+  PENDING_ADMIN: "待管理员审批",
   APPROVED: "已通过待领用",
   ISSUED: "已领用待使用",
   USED: "已完成",

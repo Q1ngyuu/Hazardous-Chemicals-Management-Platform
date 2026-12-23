@@ -11,12 +11,21 @@ export const REQUISITION_TRANSITIONS: Record<
 > = {
   [RequisitionStatus.PENDING_TEACHER]: [
     RequisitionStatus.PENDING_SAFETY,
+    RequisitionStatus.PENDING_ADMIN,
     RequisitionStatus.APPROVED,
     RequisitionStatus.REJECTED,
     RequisitionStatus.CANCELLED,
   ],
   [RequisitionStatus.PENDING_SAFETY]: [
     RequisitionStatus.PENDING_TEACHER,
+    RequisitionStatus.PENDING_ADMIN,
+    RequisitionStatus.APPROVED,
+    RequisitionStatus.REJECTED,
+    RequisitionStatus.CANCELLED,
+  ],
+  [RequisitionStatus.PENDING_ADMIN]: [
+    RequisitionStatus.PENDING_TEACHER,
+    RequisitionStatus.PENDING_SAFETY,
     RequisitionStatus.APPROVED,
     RequisitionStatus.REJECTED,
     RequisitionStatus.CANCELLED,
@@ -58,9 +67,13 @@ export function assertRequisitionTransition(
 }
 
 export function statusForApprovalRole(role: Role): RequisitionStatus {
-  return role === Role.SAFETY_OFFICER
-    ? RequisitionStatus.PENDING_SAFETY
-    : RequisitionStatus.PENDING_TEACHER;
+  if (role === Role.SAFETY_OFFICER) {
+    return RequisitionStatus.PENDING_SAFETY;
+  }
+  if (role === Role.ADMIN) {
+    return RequisitionStatus.PENDING_ADMIN;
+  }
+  return RequisitionStatus.PENDING_TEACHER;
 }
 
 export function getStatusForCurrentStep(

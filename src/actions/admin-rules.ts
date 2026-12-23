@@ -14,7 +14,11 @@ import { ROLE_LABELS } from "@/lib/role-labels";
 const ROLES = Object.values(Role);
 
 function isApproverRole(value: unknown): value is Role {
-  return value === Role.TEACHER || value === Role.SAFETY_OFFICER;
+  return (
+    value === Role.TEACHER ||
+    value === Role.SAFETY_OFFICER ||
+    value === Role.ADMIN
+  );
 }
 
 function parseAmount(value: FormDataEntryValue | null): string | null {

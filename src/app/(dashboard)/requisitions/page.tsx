@@ -31,6 +31,7 @@ import {
   hasPermission,
   PERMISSIONS,
 } from "@/lib/rbac";
+import { ROLE_LABELS } from "@/lib/role-labels";
 import { listRequisitionsForViewer } from "@/lib/services/requisition-query.service";
 import { REQUISITION_STATUS_LABELS } from "@/lib/status-labels";
 import { cn } from "@/lib/utils";
@@ -215,6 +216,7 @@ export default async function RequisitionsPage({
                   <TableHead>用途</TableHead>
                   <TableHead>状态</TableHead>
                   <TableHead>审批进度</TableHead>
+                  <TableHead>当前待审批</TableHead>
                   <TableHead>提交时间</TableHead>
                 </TableRow>
               </TableHeader>
@@ -222,7 +224,7 @@ export default async function RequisitionsPage({
                 {result.items.length === 0 ? (
                   <TableRow>
                     <TableCell
-                      colSpan={8}
+                      colSpan={9}
                       className="py-10 text-center text-muted-foreground"
                     >
                       未找到符合条件的领用申请
@@ -261,6 +263,11 @@ export default async function RequisitionsPage({
                         <span className="text-sm">
                           审批进度 {item.progress}
                         </span>
+                      </TableCell>
+                      <TableCell>
+                        {item.currentApproverRole
+                          ? ROLE_LABELS[item.currentApproverRole]
+                          : "-"}
                       </TableCell>
                       <TableCell className="text-muted-foreground">
                         {format(item.createdAt, "yyyy-MM-dd HH:mm")}

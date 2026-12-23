@@ -348,6 +348,7 @@ export async function processApproval(input: {
     select: {
       id: true,
       requisitionNo: true,
+      applicantId: true,
       status: true,
       currentStep: true,
       chemical: {
@@ -360,9 +361,13 @@ export async function processApproval(input: {
   }
   if (
     requisition.status !== RequisitionStatus.PENDING_TEACHER &&
-    requisition.status !== RequisitionStatus.PENDING_SAFETY
+    requisition.status !== RequisitionStatus.PENDING_SAFETY &&
+    requisition.status !== RequisitionStatus.PENDING_ADMIN
   ) {
     throw new BusinessError("该申请当前不在审批中");
+  }
+  if (requisition.applicantId === input.actor.id) {
+    throw new BusinessError("审批人不能审批自己提交的申请");
   }
 
   const rule = await prisma.approvalRule.findUnique({
@@ -373,11 +378,19 @@ export async function processApproval(input: {
     throw new BusinessError("该危化品等级尚未配置启用中的审批链");
   }
 
+  const chain = parseApproverRoles(rule.approverRoles);
+  const expectedStatus = getStatusForCurrentStep(
+    chain,
+    requisition.currentStep,
+  );
+  if (expectedStatus !== requisition.status) {
+    throw new BusinessError("申请状态与当前审批步骤不匹配");
+  }
+
   if (!(await canApproveStep(rule, requisition.currentStep, input.actor))) {
     throw new BusinessError("当前账号无权审批该步骤");
   }
 
-  const chain = parseApproverRoles(rule.approverRoles);
   const nextStatus = getNextRequisitionStatus(
     chain,
     requisition.currentStep,
@@ -386,12 +399,34 @@ export async function processApproval(input: {
   assertRequisitionTransition(requisition.status, nextStatus);
 
   const comment = input.comment?.trim() || null;
+  if (input.action === ApprovalAction.REJECT && !comment) {
+    throw new BusinessError("驳回必须填写原因");
+  }
   const rejectReason =
-    input.action === ApprovalAction.REJECT
-      ? comment || "审批驳回"
-      : null;
+    input.action === ApprovalAction.REJECT ? comment : null;
 
   await prisma.$transaction(async (tx) => {
+    const updated = await tx.requisition.updateMany({
+      where: {
+        id: requisition.id,
+        status: requisition.status,
+        currentStep: requisition.currentStep,
+      },
+      data: {
+        status: nextStatus,
+        currentStep:
+          input.action === ApprovalAction.APPROVE
+            ? requisition.currentStep + 1
+            : requisition.currentStep,
+        rejectReason,
+      },
+    });
+    if (updated.count !== 1) {
+      throw new BusinessError(
+        "该申请已被其他审批人处理或状态已变化，请刷新后重试",
+      );
+    }
+
     await tx.approvalRecord.create({
       data: {
         requisitionId: requisition.id,
@@ -400,18 +435,6 @@ export async function processApproval(input: {
         approverId: input.actor.id,
         action: input.action,
         comment,
-      },
-    });
-
-    await tx.requisition.update({
-      where: { id: requisition.id },
-      data: {
-        status: nextStatus,
-        currentStep:
-          input.action === ApprovalAction.APPROVE
-            ? requisition.currentStep + 1
-            : requisition.currentStep,
-        rejectReason,
       },
     });
 

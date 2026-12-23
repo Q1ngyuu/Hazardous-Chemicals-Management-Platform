@@ -7,6 +7,7 @@ import {
   type ApprovalRule,
   type Chemical,
 } from "@/generated/prisma/client";
+import { statusForApprovalRole } from "@/lib/domain/lifecycle";
 import { prisma } from "@/lib/prisma";
 
 /**
@@ -144,7 +145,11 @@ export const DEFAULT_ROLE_MENUS: Record<Role, string[]> = {
   ],
 };
 
-export const APPROVER_ROLES: Role[] = [Role.TEACHER, Role.SAFETY_OFFICER];
+export const APPROVER_ROLES: Role[] = [
+  Role.TEACHER,
+  Role.SAFETY_OFFICER,
+  Role.ADMIN,
+];
 
 export type RbacUser = {
   role: Role;
@@ -292,7 +297,9 @@ export function parseApproverRoles(value: unknown): Role[] {
 
   return value.filter(
     (item): item is Role =>
-      item === Role.TEACHER || item === Role.SAFETY_OFFICER,
+      item === Role.TEACHER ||
+      item === Role.SAFETY_OFFICER ||
+      item === Role.ADMIN,
   );
 }
 
@@ -317,9 +324,10 @@ export async function getApprovalChain(
 export function getInitialRequisitionStatus(
   chain: Role[],
 ): RequisitionStatus {
-  return chain[0] === Role.SAFETY_OFFICER
-    ? RequisitionStatus.PENDING_SAFETY
-    : RequisitionStatus.PENDING_TEACHER;
+  if (chain.length === 0) {
+    return RequisitionStatus.PENDING_TEACHER;
+  }
+  return statusForApprovalRole(chain[0]);
 }
 
 /**
@@ -407,6 +415,9 @@ export async function canApproveStep(
   }
   if (expectedRole === Role.SAFETY_OFFICER) {
     return hasPermission(user, PERMISSIONS.APPROVAL_SAFETY);
+  }
+  if (expectedRole === Role.ADMIN) {
+    return hasPermission(user, PERMISSIONS.APPROVAL_READ);
   }
   return false;
 }
