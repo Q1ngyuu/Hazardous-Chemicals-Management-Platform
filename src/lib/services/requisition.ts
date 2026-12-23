@@ -29,13 +29,9 @@ import {
   getApprovalChain,
   parseApproverRoles,
 } from "@/lib/rbac";
+import { BusinessError } from "@/lib/services/business-error";
 
-export class BusinessError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "BusinessError";
-  }
-}
+export { BusinessError } from "@/lib/services/business-error";
 
 export type ServiceActor = {
   id: string;

@@ -2,6 +2,7 @@ import {
   AlertStatus,
   ApprovalAction,
   BatchStatus,
+  InventoryTxType,
   RequisitionStatus,
   WasteStatus,
 } from "@/generated/prisma/client";
@@ -39,4 +40,12 @@ export const ALERT_STATUS_LABELS: Record<AlertStatus, string> = {
 export const APPROVAL_ACTION_LABELS: Record<ApprovalAction, string> = {
   APPROVE: "通过",
   REJECT: "驳回",
+};
+
+export const INVENTORY_TX_TYPE_LABELS: Record<InventoryTxType, string> = {
+  INBOUND: "入库",
+  REQUISITION_OUT: "领用出库",
+  RETURN: "回库",
+  SCRAP: "报废",
+  ADJUST: "库存调整",
 };

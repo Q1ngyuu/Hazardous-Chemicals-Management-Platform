@@ -4,7 +4,6 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import type { Prisma } from "@/generated/prisma/client";
 import {
   HAZARD_LEVEL_LABELS,
   HAZARD_LEVELS,
@@ -24,7 +23,7 @@ export type ChemicalFormValues = {
   shelfLifeMonths: number | null;
   nearExpiryDays: number;
   criticalExpiryDays: number;
-  safeStock: Prisma.Decimal | null;
+  safeStock: string | null;
   remark: string | null;
 };
 
@@ -36,7 +35,7 @@ export function ChemicalForm({
   chemical?: ChemicalFormValues;
 }) {
   const editMode = Boolean(chemical);
-  const safeStock = chemical?.safeStock?.toFixed(3) ?? "";
+  const safeStock = chemical?.safeStock ?? "";
 
   return (
     <form action={action} className="space-y-5">

@@ -12,8 +12,8 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { requirePermission } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
 import { PERMISSIONS } from "@/lib/rbac";
+import { getChemicalForEdit } from "@/lib/services/chemical.service";
 
 export const metadata: Metadata = {
   title: "编辑化学品 | 实验室危险化学品管理平台",
@@ -30,25 +30,7 @@ export default async function EditChemicalPage({
   const { id } = await params;
   const query = await searchParams;
 
-  const chemical = await prisma.chemical.findUnique({
-    where: { id },
-    select: {
-      id: true,
-      code: true,
-      name: true,
-      casNo: true,
-      category: true,
-      hazardLevel: true,
-      unit: true,
-      spec: true,
-      storageCondition: true,
-      shelfLifeMonths: true,
-      nearExpiryDays: true,
-      criticalExpiryDays: true,
-      safeStock: true,
-      remark: true,
-    },
-  });
+  const chemical = await getChemicalForEdit(id);
   if (!chemical) {
     notFound();
   }
