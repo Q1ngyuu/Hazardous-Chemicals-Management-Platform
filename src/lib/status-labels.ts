@@ -6,6 +6,7 @@ import {
   RequisitionStatus,
   WasteStatus,
 } from "@/generated/prisma/client";
+import type { ComputedWarningLevel } from "@/lib/domain/warning";
 
 export const REQUISITION_STATUS_LABELS: Record<RequisitionStatus, string> = {
   PENDING_TEACHER: "待教师审批",
@@ -48,4 +49,11 @@ export const INVENTORY_TX_TYPE_LABELS: Record<InventoryTxType, string> = {
   RETURN: "回库",
   SCRAP: "报废",
   ADJUST: "库存调整",
+};
+
+export const WARNING_LEVEL_LABELS: Record<ComputedWarningLevel, string> = {
+  L1: "L1 临期提示",
+  L2: "L2 临近过期预警",
+  L3: "L3 过期锁定",
+  NORMAL: "无预警",
 };

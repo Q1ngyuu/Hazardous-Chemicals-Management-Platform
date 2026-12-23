@@ -67,6 +67,7 @@ const STUDENT_DEFAULT_PERMISSIONS: PermissionCode[] = [
   PERMISSIONS.USAGE_CREATE,
   PERMISSIONS.WASTE_READ,
   PERMISSIONS.WASTE_CREATE,
+  PERMISSIONS.WARNING_READ,
 ];
 
 export const DEFAULT_ROLE_PERMISSIONS: Record<Role, PermissionCode[]> = {
@@ -104,6 +105,7 @@ export const DEFAULT_ROLE_MENUS: Record<Role, string[]> = {
     "/requisitions",
     "/usage",
     "/waste",
+    "/warnings",
   ],
   [Role.TEACHER]: [
     "/dashboard",

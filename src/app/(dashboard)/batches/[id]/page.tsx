@@ -37,9 +37,9 @@ import {
   BatchStatus,
   InventoryTxType,
   Role,
-  WarningLevel,
 } from "@/generated/prisma/client";
 import { requirePermission } from "@/lib/auth";
+import type { ComputedWarningLevel } from "@/lib/domain/warning";
 import {
   HAZARD_LEVEL_LABELS,
 } from "@/lib/hazard-labels";
@@ -49,6 +49,7 @@ import {
   BATCH_STATUS_LABELS,
   INVENTORY_TX_TYPE_LABELS,
   REQUISITION_STATUS_LABELS,
+  WARNING_LEVEL_LABELS,
   WASTE_STATUS_LABELS,
 } from "@/lib/status-labels";
 import { cn } from "@/lib/utils";
@@ -73,9 +74,9 @@ function getFlash(
   return null;
 }
 
-function warningVariant(level: WarningLevel | null) {
-  if (level === WarningLevel.L3) return "destructive" as const;
-  if (level === WarningLevel.L2) return "secondary" as const;
+function warningVariant(level: ComputedWarningLevel) {
+  if (level === "L3") return "destructive" as const;
+  if (level === "L2") return "secondary" as const;
   return "outline" as const;
 }
 
@@ -123,11 +124,9 @@ export default async function BatchDetailPage({
             <Badge variant="outline">
               {BATCH_STATUS_LABELS[batch.status]}
             </Badge>
-            {batch.warningLevel ? (
-              <Badge variant={warningVariant(batch.warningLevel)}>
-                {batch.warningLevel}
-              </Badge>
-            ) : null}
+            <Badge variant={warningVariant(batch.warningLevel)}>
+              {WARNING_LEVEL_LABELS[batch.warningLevel]}
+            </Badge>
           </div>
           <p className="text-sm text-muted-foreground">
             化学品：

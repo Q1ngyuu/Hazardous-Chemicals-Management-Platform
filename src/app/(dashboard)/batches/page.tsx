@@ -24,9 +24,9 @@ import {
 } from "@/components/ui/table";
 import {
   BatchStatus,
-  WarningLevel,
 } from "@/generated/prisma/client";
 import { requirePermission } from "@/lib/auth";
+import type { ComputedWarningLevel } from "@/lib/domain/warning";
 import {
   HAZARD_LEVEL_LABELS,
 } from "@/lib/hazard-labels";
@@ -35,7 +35,10 @@ import {
   PERMISSIONS,
 } from "@/lib/rbac";
 import { listBatches } from "@/lib/services/batch.service";
-import { BATCH_STATUS_LABELS } from "@/lib/status-labels";
+import {
+  BATCH_STATUS_LABELS,
+  WARNING_LEVEL_LABELS,
+} from "@/lib/status-labels";
 import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = {
@@ -43,7 +46,7 @@ export const metadata: Metadata = {
 };
 
 const PAGE_SIZE = 8;
-const WARNING_FILTERS = ["L1", "L2", "L3", "NONE"] as const;
+const WARNING_FILTERS = ["L1", "L2", "L3", "NORMAL"] as const;
 
 type BatchFilters = {
   chemical: string;
@@ -79,9 +82,9 @@ function buildHref(filters: BatchFilters, page: number): string {
   return suffix ? `/batches?${suffix}` : "/batches";
 }
 
-function warningVariant(level: WarningLevel | null) {
-  if (level === WarningLevel.L3) return "destructive" as const;
-  if (level === WarningLevel.L2) return "secondary" as const;
+function warningVariant(level: ComputedWarningLevel) {
+  if (level === "L3") return "destructive" as const;
+  if (level === "L2") return "secondary" as const;
   return "outline" as const;
 }
 
@@ -128,7 +131,7 @@ export default async function BatchesPage({
     batchNo: filters.batchNo,
     status: filters.status ? (filters.status as BatchStatus) : null,
     warningLevel: filters.warningLevel
-      ? (filters.warningLevel as WarningLevel | "NONE")
+      ? (filters.warningLevel as ComputedWarningLevel)
       : null,
     page,
     pageSize: PAGE_SIZE,
@@ -207,7 +210,7 @@ export default async function BatchesPage({
               <option value="L1">L1</option>
               <option value="L2">L2</option>
               <option value="L3">L3</option>
-              <option value="NONE">无预警</option>
+              <option value="NORMAL">无预警</option>
             </select>
             <div className="flex gap-2">
               <button
@@ -306,13 +309,9 @@ export default async function BatchesPage({
                         </Badge>
                       </TableCell>
                       <TableCell>
-                        {batch.warningLevel ? (
-                          <Badge variant={warningVariant(batch.warningLevel)}>
-                            {batch.warningLevel}
-                          </Badge>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">-</span>
-                        )}
+                        <Badge variant={warningVariant(batch.warningLevel)}>
+                          {WARNING_LEVEL_LABELS[batch.warningLevel]}
+                        </Badge>
                       </TableCell>
                     </TableRow>
                   ))

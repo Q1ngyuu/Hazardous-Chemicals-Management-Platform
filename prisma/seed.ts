@@ -346,6 +346,7 @@ const studentBasePermissions = [
   "usage:create",
   "waste:read",
   "waste:create",
+  "warning:read",
 ];
 
 const rolePermissionSeeds: Array<{ role: Role; permissionCodes: string[] }> = [

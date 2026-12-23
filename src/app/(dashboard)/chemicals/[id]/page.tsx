@@ -1,11 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import {
-  differenceInCalendarDays,
-  format,
-  startOfDay,
-} from "date-fns";
+import { format } from "date-fns";
 import {
   ArrowLeft,
   Boxes,
@@ -35,9 +31,12 @@ import {
 } from "@/components/ui/table";
 import {
   RequisitionStatus,
-  WarningLevel,
 } from "@/generated/prisma/client";
 import { requirePermission } from "@/lib/auth";
+import {
+  getRemainingDays,
+  getWarningLevel,
+} from "@/lib/domain/warning";
 import {
   HAZARD_LEVEL_LABELS,
 } from "@/lib/hazard-labels";
@@ -49,8 +48,8 @@ import {
 import {
   BATCH_STATUS_LABELS,
   REQUISITION_STATUS_LABELS,
+  WARNING_LEVEL_LABELS,
 } from "@/lib/status-labels";
-import { getWarningLevel } from "@/lib/warning-levels";
 import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = {
@@ -342,14 +341,18 @@ export default async function ChemicalDetailPage({
                   </TableRow>
                 ) : (
                   chemical.batches.map((batch) => {
-                    const remainingDays = differenceInCalendarDays(
-                      batch.expiryDate,
-                      startOfDay(new Date()),
+                    const today = new Date();
+                    const remainingDays = getRemainingDays(
+                      { expiryDate: batch.expiryDate },
+                      today,
                     );
                     const level = getWarningLevel(
-                      remainingDays,
-                      chemical.nearExpiryDays,
-                      chemical.criticalExpiryDays,
+                      { expiryDate: batch.expiryDate },
+                      {
+                        nearExpiryDays: chemical.nearExpiryDays,
+                        criticalExpiryDays: chemical.criticalExpiryDays,
+                      },
+                      today,
                     );
                     return (
                       <TableRow key={batch.id}>
@@ -374,23 +377,17 @@ export default async function ChemicalDetailPage({
                           </span>
                         </TableCell>
                         <TableCell>
-                          {level ? (
-                            <Badge
-                              variant={
-                                level === WarningLevel.L3
-                                  ? "destructive"
-                                  : level === WarningLevel.L2
-                                    ? "secondary"
-                                    : "outline"
-                              }
-                            >
-                              {level}
-                            </Badge>
-                          ) : (
-                            <span className="text-xs text-muted-foreground">
-                              -
-                            </span>
-                          )}
+                          <Badge
+                            variant={
+                              level === "L3"
+                                ? "destructive"
+                                : level === "L2"
+                                  ? "secondary"
+                                  : "outline"
+                            }
+                          >
+                            {WARNING_LEVEL_LABELS[level]}
+                          </Badge>
                         </TableCell>
                         <TableCell>
                           <Badge variant="outline">

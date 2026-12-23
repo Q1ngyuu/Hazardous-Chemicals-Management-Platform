@@ -1,9 +1,4 @@
-import {
-  differenceInCalendarDays,
-  isAfter,
-  isBefore,
-  startOfDay,
-} from "date-fns";
+import { isAfter } from "date-fns";
 
 import {
   BatchStatus,
@@ -17,8 +12,12 @@ import {
   type Prisma,
 } from "@/generated/prisma/client";
 import { buildAuditData } from "@/lib/audit";
+import {
+  getRemainingDays,
+  getWarningLevel,
+  type ComputedWarningLevel,
+} from "@/lib/domain/warning";
 import { prisma } from "@/lib/prisma";
-import { getWarningLevel } from "@/lib/warning-levels";
 import { BusinessError } from "@/lib/services/business-error";
 
 export type ServiceActor = {
@@ -31,7 +30,7 @@ export type BatchListFilters = {
   chemicalQuery: string;
   batchNo: string;
   status: BatchStatus | null;
-  warningLevel: WarningLevel | "NONE" | null;
+  warningLevel: ComputedWarningLevel | null;
   page: number;
   pageSize: number;
 };
@@ -50,7 +49,7 @@ export type BatchListItem = {
   expiryDate: Date;
   remainingDays: number;
   status: BatchStatus;
-  warningLevel: WarningLevel | null;
+  warningLevel: ComputedWarningLevel;
 };
 
 export type BatchListResult = {
@@ -87,7 +86,7 @@ export type BatchDetail = {
   status: BatchStatus;
   remark: string | null;
   remainingDays: number;
-  warningLevel: WarningLevel | null;
+  warningLevel: ComputedWarningLevel;
   keeper: { name: string; username: string } | null;
   transactions: Array<{
     id: string;
@@ -153,10 +152,6 @@ function parseDelta(value: string): string {
   return amount.toFixed(3);
 }
 
-function computeRemainingDays(expiryDate: Date): number {
-  return differenceInCalendarDays(expiryDate, startOfDay(new Date()));
-}
-
 function nextStatusAfterAdjust(
   current: BatchStatus,
   newBalance: number,
@@ -167,7 +162,7 @@ function nextStatusAfterAdjust(
       ? BatchStatus.EXPIRED_LOCKED
       : BatchStatus.EXHAUSTED;
   }
-  if (isBefore(expiryDate, startOfDay(new Date()))) {
+  if (getRemainingDays({ expiryDate }, new Date()) < 0) {
     return BatchStatus.EXPIRED_LOCKED;
   }
   if (
@@ -222,8 +217,12 @@ export async function listBatches(
     },
   });
 
+  const today = new Date();
   const items: BatchListItem[] = batches.map((batch) => {
-    const remainingDays = computeRemainingDays(batch.expiryDate);
+    const remainingDays = getRemainingDays(
+      { expiryDate: batch.expiryDate },
+      today,
+    );
     return {
       id: batch.id,
       batchNo: batch.batchNo,
@@ -239,18 +238,19 @@ export async function listBatches(
       remainingDays,
       status: batch.status,
       warningLevel: getWarningLevel(
-        remainingDays,
-        batch.chemical.nearExpiryDays,
-        batch.chemical.criticalExpiryDays,
+        { expiryDate: batch.expiryDate },
+        {
+          nearExpiryDays: batch.chemical.nearExpiryDays,
+          criticalExpiryDays: batch.chemical.criticalExpiryDays,
+        },
+        today,
       ),
     };
   });
 
   const filtered = filters.warningLevel
-    ? items.filter((item) =>
-        filters.warningLevel === "NONE"
-          ? item.warningLevel === null
-          : item.warningLevel === filters.warningLevel,
+    ? items.filter(
+        (item) => item.warningLevel === filters.warningLevel,
       )
     : items;
 
@@ -342,7 +342,11 @@ export async function getBatchDetail(
     return null;
   }
 
-  const remainingDays = computeRemainingDays(batch.expiryDate);
+  const today = new Date();
+  const remainingDays = getRemainingDays(
+    { expiryDate: batch.expiryDate },
+    today,
+  );
   return {
     id: batch.id,
     batchNo: batch.batchNo,
@@ -363,9 +367,12 @@ export async function getBatchDetail(
     remark: batch.remark,
     remainingDays,
     warningLevel: getWarningLevel(
-      remainingDays,
-      batch.chemical.nearExpiryDays,
-      batch.chemical.criticalExpiryDays,
+      { expiryDate: batch.expiryDate },
+      {
+        nearExpiryDays: batch.chemical.nearExpiryDays,
+        criticalExpiryDays: batch.chemical.criticalExpiryDays,
+      },
+      today,
     ),
     keeper: batch.keeper,
     transactions: batch.inventoryTransactions.map((transaction) => ({
@@ -459,7 +466,7 @@ export async function inboundBatch(input: {
   if (input.productionDate && !isAfter(input.expiryDate, input.productionDate)) {
     throw new BusinessError("有效期必须晚于生产日期");
   }
-  if (isBefore(input.expiryDate, startOfDay(new Date()))) {
+  if (getRemainingDays({ expiryDate: input.expiryDate }, new Date()) < 0) {
     throw new BusinessError("有效期不能早于今天");
   }
 
@@ -476,11 +483,17 @@ export async function inboundBatch(input: {
     throw new BusinessError("该化学品下批次号已存在");
   }
 
-  const remainingDays = computeRemainingDays(input.expiryDate);
+  const remainingDays = getRemainingDays(
+    { expiryDate: input.expiryDate },
+    new Date(),
+  );
   const warningLevel = getWarningLevel(
-    remainingDays,
-    chemical.nearExpiryDays,
-    chemical.criticalExpiryDays,
+    { expiryDate: input.expiryDate },
+    {
+      nearExpiryDays: chemical.nearExpiryDays,
+      criticalExpiryDays: chemical.criticalExpiryDays,
+    },
+    new Date(),
   );
 
   try {
@@ -517,7 +530,7 @@ export async function inboundBatch(input: {
         },
       });
 
-      if (warningLevel) {
+      if (warningLevel !== "NORMAL") {
         await tx.alert.create({
           data: {
             batchId: created.id,

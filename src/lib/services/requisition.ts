@@ -3,8 +3,6 @@ import { randomUUID } from "node:crypto";
 import {
   endOfMonth,
   format,
-  isBefore,
-  startOfDay,
   startOfMonth,
 } from "date-fns";
 
@@ -22,6 +20,7 @@ import {
   getStatusForCurrentStep,
   canTransitionRequisition,
 } from "@/lib/domain/lifecycle";
+import { getRemainingDays } from "@/lib/domain/warning";
 import { prisma } from "@/lib/prisma";
 import {
   canApproveStep,
@@ -61,7 +60,7 @@ function parseDecimal3(
 }
 
 function isExpired(expiryDate: Date): boolean {
-  return isBefore(expiryDate, startOfDay(new Date()));
+  return getRemainingDays({ expiryDate }, new Date()) < 0;
 }
 
 export async function createRequisition(input: {

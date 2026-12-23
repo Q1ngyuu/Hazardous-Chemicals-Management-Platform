@@ -294,6 +294,7 @@ model Alert {
   batch   Batch @relation(fields: [batchId], references: [id], onDelete: Restrict)
   handler User? @relation("AlertHandler", fields: [handledBy], references: [id], onDelete: SetNull)
 
+  @@unique([batchId, level])
   @@index([batchId, level, status])
   @@index([status])
 }
