@@ -4,89 +4,62 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
-import { HazardLevel } from "@/generated/prisma/client";
+import { BatchStatus } from "@/generated/prisma/client";
 import { buildAuditData, getAuditIp } from "@/lib/audit";
 import { requirePermission } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { PERMISSIONS } from "@/lib/rbac";
+import { chemicalFormSchema } from "@/lib/validators/chemical";
 
-const optionalText = z
-  .string()
-  .trim()
-  .max(200)
-  .optional()
-  .transform((value) => value || null);
+const idSchema = z.string().min(1);
 
-const optionalInt = z.preprocess(
-  (value) =>
-    typeof value === "string" && value.trim() === "" ? undefined : Number(value),
-  z.number().int().min(0).max(10000).optional(),
-);
+function appendParam(path: string, key: string, value: string): string {
+  const separator = path.includes("?") ? "&" : "?";
+  return `${path}${separator}${key}=${encodeURIComponent(value)}`;
+}
 
-const optionalDecimal = z.preprocess(
-  (value) =>
-    typeof value === "string" && value.trim() === "" ? undefined : Number(value),
-  z.number().min(0).max(999_999_999.999).optional(),
-);
+function returnPath(formData: FormData, fallback: string): string {
+  const value = formData.get("returnTo");
+  if (
+    typeof value === "string" &&
+    (value === "/chemicals" ||
+      value.startsWith("/chemicals/") ||
+      value.startsWith("/chemicals?"))
+  ) {
+    return value;
+  }
+  return fallback;
+}
 
-const createSchema = z.object({
-  code: z.string().trim().min(1, "化学品编码不能为空").max(50),
-  name: z.string().trim().min(1, "化学品名称不能为空").max(100),
-  casNo: optionalText,
-  category: z.string().trim().min(1, "分类不能为空").max(100),
-  hazardLevel: z.enum([
-    HazardLevel.NORMAL,
-    HazardLevel.CONTROLLED,
-    HazardLevel.HIGH_RISK,
-  ]),
-  unit: z.string().trim().min(1, "单位不能为空").max(20),
-  spec: optionalText,
-  storageCondition: optionalText,
-  shelfLifeMonths: optionalInt,
-  nearExpiryDays: z.preprocess(
-    (value) =>
-      typeof value === "string" && value.trim() === ""
-        ? 30
-        : Number(value),
-    z.number().int().min(0).max(3650),
-  ),
-  criticalExpiryDays: z.preprocess(
-    (value) =>
-      typeof value === "string" && value.trim() === ""
-        ? 7
-        : Number(value),
-    z.number().int().min(0).max(3650),
-  ),
-  safeStock: optionalDecimal,
-  remark: optionalText,
-});
+function parseChemicalForm(formData: FormData) {
+  return chemicalFormSchema.safeParse(Object.fromEntries(formData));
+}
 
 export async function createChemicalAction(formData: FormData): Promise<void> {
   const actor = await requirePermission(PERMISSIONS.CHEMICAL_MANAGE);
-  const parsed = createSchema.safeParse(Object.fromEntries(formData));
+  const parsed = parseChemicalForm(formData);
   if (!parsed.success) {
     redirect(
-      `/chemicals?error=${encodeURIComponent(
+      appendParam(
+        "/chemicals/new",
+        "error",
         parsed.error.issues[0]?.message ?? "请求参数无效",
-      )}`,
+      ),
     );
   }
   const data = parsed.data;
-  if (data.nearExpiryDays < data.criticalExpiryDays) {
-    redirect("/chemicals?error=临近过期天数不能小于严重过期天数");
-  }
 
   const existing = await prisma.chemical.findUnique({
     where: { code: data.code },
     select: { id: true },
   });
   if (existing) {
-    redirect("/chemicals?error=化学品编码已存在");
+    redirect(appendParam("/chemicals/new", "error", "化学品编码已存在"));
   }
 
   const ip = await getAuditIp();
-  await prisma.$transaction(async (tx) => {
-    const chemical = await tx.chemical.create({
+  const chemical = await prisma.$transaction(async (tx) => {
+    const created = await tx.chemical.create({
       data: {
         code: data.code,
         name: data.name,
@@ -114,11 +87,100 @@ export async function createChemicalAction(formData: FormData): Promise<void> {
           module: "Chemical",
           action: "新增化学品",
           targetType: "Chemical",
-          targetId: chemical.id,
+          targetId: created.id,
           detail: {
-            code: chemical.code,
-            name: chemical.name,
+            code: created.code,
+            name: created.name,
             hazardLevel: data.hazardLevel,
+            nearExpiryDays: data.nearExpiryDays,
+            criticalExpiryDays: data.criticalExpiryDays,
+          },
+        },
+        ip,
+      ),
+    });
+    return created;
+  });
+
+  revalidatePath("/chemicals");
+  revalidatePath("/batches");
+  revalidatePath("/dashboard");
+  redirect(`/chemicals/${chemical.id}?message=created`);
+}
+
+export async function updateChemicalAction(formData: FormData): Promise<void> {
+  const actor = await requirePermission(PERMISSIONS.CHEMICAL_MANAGE);
+  const id = idSchema.safeParse(formData.get("chemicalId"));
+  if (!id.success) {
+    redirect(appendParam("/chemicals", "error", "请求参数无效"));
+  }
+  const editPath = `/chemicals/${id.data}/edit`;
+
+  const parsed = parseChemicalForm(formData);
+  if (!parsed.success) {
+    redirect(
+      appendParam(
+        editPath,
+        "error",
+        parsed.error.issues[0]?.message ?? "请求参数无效",
+      ),
+    );
+  }
+  const data = parsed.data;
+
+  const existing = await prisma.chemical.findUnique({
+    where: { id: id.data },
+    select: { id: true, code: true },
+  });
+  if (!existing) {
+    redirect(appendParam("/chemicals", "error", "化学品不存在"));
+  }
+
+  const duplicate = await prisma.chemical.findUnique({
+    where: { code: data.code },
+    select: { id: true },
+  });
+  if (duplicate && duplicate.id !== existing.id) {
+    redirect(appendParam(editPath, "error", "化学品编码已存在"));
+  }
+
+  const ip = await getAuditIp();
+  await prisma.$transaction(async (tx) => {
+    await tx.chemical.update({
+      where: { id: existing.id },
+      data: {
+        code: data.code,
+        name: data.name,
+        casNo: data.casNo,
+        category: data.category,
+        hazardLevel: data.hazardLevel,
+        unit: data.unit,
+        spec: data.spec,
+        storageCondition: data.storageCondition,
+        shelfLifeMonths: data.shelfLifeMonths ?? null,
+        nearExpiryDays: data.nearExpiryDays,
+        criticalExpiryDays: data.criticalExpiryDays,
+        safeStock:
+          data.safeStock === undefined
+            ? null
+            : data.safeStock.toFixed(3),
+        remark: data.remark,
+      },
+    });
+    await tx.auditLog.create({
+      data: buildAuditData(
+        {
+          actor,
+          module: "Chemical",
+          action: "编辑化学品",
+          targetType: "Chemical",
+          targetId: existing.id,
+          detail: {
+            code: data.code,
+            name: data.name,
+            hazardLevel: data.hazardLevel,
+            nearExpiryDays: data.nearExpiryDays,
+            criticalExpiryDays: data.criticalExpiryDays,
           },
         },
         ip,
@@ -127,16 +189,18 @@ export async function createChemicalAction(formData: FormData): Promise<void> {
   });
 
   revalidatePath("/chemicals");
+  revalidatePath(`/chemicals/${existing.id}`);
   revalidatePath("/batches");
+  revalidatePath("/requisitions");
   revalidatePath("/dashboard");
-  redirect("/chemicals?message=created");
+  redirect(`/chemicals/${existing.id}?message=updated`);
 }
 
 export async function toggleChemicalAction(formData: FormData): Promise<void> {
   const actor = await requirePermission(PERMISSIONS.CHEMICAL_MANAGE);
-  const id = z.string().min(1).safeParse(formData.get("chemicalId"));
+  const id = idSchema.safeParse(formData.get("chemicalId"));
   if (!id.success) {
-    redirect("/chemicals?error=请求参数无效");
+    redirect(appendParam("/chemicals", "error", "请求参数无效"));
   }
 
   const chemical = await prisma.chemical.findUnique({
@@ -144,27 +208,50 @@ export async function toggleChemicalAction(formData: FormData): Promise<void> {
     select: { id: true, name: true, code: true, enabled: true },
   });
   if (!chemical) {
-    redirect("/chemicals?error=化学品不存在");
+    redirect(appendParam("/chemicals", "error", "化学品不存在"));
+  }
+  const destination = returnPath(formData, `/chemicals/${chemical.id}`);
+  const nextEnabled = !chemical.enabled;
+
+  if (!nextEnabled) {
+    const blockingBatches = await prisma.batch.count({
+      where: {
+        chemicalId: chemical.id,
+        availableQuantity: { gt: 0 },
+        status: {
+          in: [BatchStatus.IN_STOCK, BatchStatus.EXPIRED_LOCKED],
+        },
+      },
+    });
+    if (blockingBatches > 0) {
+      redirect(
+        appendParam(
+          destination,
+          "error",
+          `该化学品仍有 ${blockingBatches} 个可用/待处置批次，请先处置后再停用`,
+        ),
+      );
+    }
   }
 
   const ip = await getAuditIp();
   await prisma.$transaction(async (tx) => {
     await tx.chemical.update({
       where: { id: chemical.id },
-      data: { enabled: !chemical.enabled },
+      data: { enabled: nextEnabled },
     });
     await tx.auditLog.create({
       data: buildAuditData(
         {
           actor,
           module: "Chemical",
-          action: chemical.enabled ? "停用化学品" : "启用化学品",
+          action: nextEnabled ? "启用化学品" : "停用化学品",
           targetType: "Chemical",
           targetId: chemical.id,
           detail: {
             code: chemical.code,
             name: chemical.name,
-            enabled: !chemical.enabled,
+            enabled: nextEnabled,
           },
         },
         ip,
@@ -173,7 +260,11 @@ export async function toggleChemicalAction(formData: FormData): Promise<void> {
   });
 
   revalidatePath("/chemicals");
+  revalidatePath(`/chemicals/${chemical.id}`);
   revalidatePath("/batches");
   revalidatePath("/requisitions");
-  redirect("/chemicals?message=toggled");
+  revalidatePath("/dashboard");
+  redirect(
+    appendParam(destination, "message", nextEnabled ? "enabled" : "disabled"),
+  );
 }

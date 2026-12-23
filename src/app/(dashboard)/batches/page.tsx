@@ -31,6 +31,7 @@ import {
   PERMISSIONS,
 } from "@/lib/rbac";
 import { BATCH_STATUS_LABELS } from "@/lib/status-labels";
+import { getWarningLevel } from "@/lib/warning-levels";
 import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = {
@@ -46,23 +47,6 @@ function getFlash(
   }
   if (error) {
     return { tone: "error", text: error };
-  }
-  return null;
-}
-
-function warningLevelFor(
-  remainingDays: number,
-  nearExpiryDays: number,
-  criticalExpiryDays: number,
-): WarningLevel | null {
-  if (remainingDays < 0) {
-    return WarningLevel.L3;
-  }
-  if (remainingDays <= criticalExpiryDays) {
-    return WarningLevel.L2;
-  }
-  if (remainingDays <= nearExpiryDays) {
-    return WarningLevel.L1;
   }
   return null;
 }
@@ -242,7 +226,7 @@ export default async function BatchesPage({
                       batch.expiryDate,
                       startOfDay(new Date()),
                     );
-                    const level = warningLevelFor(
+                    const level = getWarningLevel(
                       remainingDays,
                       batch.chemical.nearExpiryDays,
                       batch.chemical.criticalExpiryDays,

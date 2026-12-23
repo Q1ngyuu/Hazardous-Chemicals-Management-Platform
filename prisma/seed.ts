@@ -364,6 +364,7 @@ const rolePermissionSeeds: Array<{ role: Role; permissionCodes: string[] }> = [
     role: Role.SAFETY_OFFICER,
     permissionCodes: [
       ...studentBasePermissions,
+      "chemical:manage",
       "approval:read",
       "approval:safety",
       "batch:inbound",

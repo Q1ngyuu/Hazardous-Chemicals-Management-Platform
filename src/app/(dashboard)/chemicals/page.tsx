@@ -1,10 +1,9 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { FlaskConical, Plus, Search } from "lucide-react";
 
-import {
-  createChemicalAction,
-  toggleChemicalAction,
-} from "@/actions/chemicals";
+import { toggleChemicalAction } from "@/actions/chemicals";
+import { ActionToast } from "@/components/shared/action-toast";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -15,7 +14,6 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
   Table,
   TableBody,
@@ -24,7 +22,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Textarea } from "@/components/ui/textarea";
+import {
+  HazardLevel,
+  type Prisma,
+} from "@/generated/prisma/client";
 import { requirePermission } from "@/lib/auth";
 import {
   HAZARD_LEVEL_LABELS,
@@ -38,7 +39,16 @@ import {
 import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = {
-  title: "化学品 | 实验室危险化学品管理平台",
+  title: "化学品目录 | 实验室危险化学品管理平台",
+};
+
+const PAGE_SIZE = 8;
+
+type ListFilters = {
+  q: string;
+  category: string;
+  hazardLevel: string;
+  enabled: string;
 };
 
 function getFlash(
@@ -47,6 +57,15 @@ function getFlash(
 ): { tone: "success" | "error"; text: string } | null {
   if (message === "created") {
     return { tone: "success", text: "化学品已新增" };
+  }
+  if (message === "updated") {
+    return { tone: "success", text: "化学品信息已更新" };
+  }
+  if (message === "disabled") {
+    return { tone: "success", text: "化学品已停用" };
+  }
+  if (message === "enabled") {
+    return { tone: "success", text: "化学品已启用" };
   }
   if (message === "toggled") {
     return { tone: "success", text: "化学品启停状态已更新" };
@@ -57,155 +76,133 @@ function getFlash(
   return null;
 }
 
+function parseHazardLevel(value: string | undefined): HazardLevel | null {
+  return value && HAZARD_LEVELS.includes(value as HazardLevel)
+    ? (value as HazardLevel)
+    : null;
+}
+
+function buildHref(
+  filters: ListFilters,
+  page: number,
+): string {
+  const query = new URLSearchParams();
+  if (filters.q) query.set("q", filters.q);
+  if (filters.category) query.set("category", filters.category);
+  if (filters.hazardLevel) query.set("hazardLevel", filters.hazardLevel);
+  if (filters.enabled) query.set("enabled", filters.enabled);
+  if (page > 1) query.set("page", String(page));
+  const suffix = query.toString();
+  return suffix ? `/chemicals?${suffix}` : "/chemicals";
+}
+
 export default async function ChemicalsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; message?: string; error?: string }>;
+  searchParams: Promise<{
+    q?: string;
+    category?: string;
+    hazardLevel?: string;
+    enabled?: string;
+    page?: string;
+    message?: string;
+    error?: string;
+  }>;
 }) {
   const user = await requirePermission(PERMISSIONS.CHEMICAL_READ);
   const params = await searchParams;
-  const q = params.q?.trim() ?? "";
+
+  const filters: ListFilters = {
+    q: params.q?.trim() ?? "",
+    category: params.category?.trim() ?? "",
+    hazardLevel: parseHazardLevel(params.hazardLevel) ?? "",
+    enabled:
+      params.enabled === "true" || params.enabled === "false"
+        ? params.enabled
+        : "",
+  };
+  const requestedPage = Number(params.page ?? "1");
+  const page =
+    Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+
   const flash = getFlash(params.message, params.error);
   const canManage = await hasPermission(user, PERMISSIONS.CHEMICAL_MANAGE);
 
-  const chemicals = await prisma.chemical.findMany({
-    where: q
-      ? {
-          OR: [
-            { code: { contains: q, mode: "insensitive" } },
-            { name: { contains: q, mode: "insensitive" } },
-            { casNo: { contains: q, mode: "insensitive" } },
-            { category: { contains: q, mode: "insensitive" } },
-          ],
-        }
-      : {},
-    orderBy: { code: "asc" },
-    select: {
-      id: true,
-      code: true,
-      name: true,
-      casNo: true,
-      category: true,
-      hazardLevel: true,
-      unit: true,
-      spec: true,
-      storageCondition: true,
-      nearExpiryDays: true,
-      criticalExpiryDays: true,
-      safeStock: true,
-      enabled: true,
-      _count: { select: { batches: true } },
-    },
-  });
+  const where: Prisma.ChemicalWhereInput = {};
+  if (filters.q) {
+    where.OR = [
+      { name: { contains: filters.q, mode: "insensitive" } },
+      { code: { contains: filters.q, mode: "insensitive" } },
+      { casNo: { contains: filters.q, mode: "insensitive" } },
+    ];
+  }
+  if (filters.category) {
+    where.category = filters.category;
+  }
+  if (filters.hazardLevel) {
+    where.hazardLevel = filters.hazardLevel as HazardLevel;
+  }
+  if (filters.enabled) {
+    where.enabled = filters.enabled === "true";
+  }
+
+  const [total, chemicals, categories] = await Promise.all([
+    prisma.chemical.count({ where }),
+    prisma.chemical.findMany({
+      where,
+      orderBy: [{ code: "asc" }, { id: "asc" }],
+      skip: (page - 1) * PAGE_SIZE,
+      take: PAGE_SIZE,
+      select: {
+        id: true,
+        code: true,
+        name: true,
+        casNo: true,
+        category: true,
+        hazardLevel: true,
+        unit: true,
+        nearExpiryDays: true,
+        criticalExpiryDays: true,
+        enabled: true,
+      },
+    }),
+    prisma.chemical.findMany({
+      distinct: ["category"],
+      orderBy: { category: "asc" },
+      select: { category: true },
+    }),
+  ]);
+
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const currentHref = buildHref(filters, page);
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">化学品</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          维护化学品基础信息、危化品等级、库存警戒线与批次级预警阈值。
-        </p>
-      </div>
-
       {flash ? (
-        <div
-          role="alert"
-          className={cn(
-            "rounded-lg border px-4 py-3 text-sm",
-            flash.tone === "success"
-              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
-              : "border-destructive/30 bg-destructive/10 text-destructive",
-          )}
-        >
-          {flash.text}
-        </div>
+        <ActionToast
+          key={`${flash.tone}-${flash.text}`}
+          tone={flash.tone}
+          message={flash.text}
+        />
       ) : null}
 
-      {canManage ? (
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Plus className="size-4" />
-              新增化学品
-            </CardTitle>
-            <CardDescription>
-              编码、名称、分类、危化品等级与单位为必填项。
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form action={createChemicalAction} className="space-y-4">
-              <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-                <div className="space-y-1.5">
-                  <Label htmlFor="chem-code">编码</Label>
-                  <Input id="chem-code" name="code" placeholder="C-XXXX" required />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="chem-name">名称</Label>
-                  <Input id="chem-name" name="name" required />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="chem-cas">CAS 号</Label>
-                  <Input id="chem-cas" name="casNo" />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="chem-category">分类</Label>
-                  <Input id="chem-category" name="category" placeholder="如：有机溶剂" required />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="chem-hazard">危化品等级</Label>
-                  <select
-                    id="chem-hazard"
-                    name="hazardLevel"
-                    defaultValue={HAZARD_LEVELS[0]}
-                    className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm"
-                  >
-                    {HAZARD_LEVELS.map((level) => (
-                      <option key={level} value={level}>
-                        {HAZARD_LEVEL_LABELS[level]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="chem-unit">单位</Label>
-                  <Input id="chem-unit" name="unit" placeholder="L / kg / g" required />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="chem-spec">规格</Label>
-                  <Input id="chem-spec" name="spec" />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="chem-storage">储存条件</Label>
-                  <Input id="chem-storage" name="storageCondition" />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="chem-shelf">保质期（月）</Label>
-                  <Input id="chem-shelf" name="shelfLifeMonths" type="number" min="1" step="1" />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="chem-near">临近过期天数（L1）</Label>
-                  <Input id="chem-near" name="nearExpiryDays" type="number" min="0" step="1" defaultValue="30" />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="chem-critical">严重过期天数（L2）</Label>
-                  <Input id="chem-critical" name="criticalExpiryDays" type="number" min="0" step="1" defaultValue="7" />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="chem-safe">安全库存</Label>
-                  <Input id="chem-safe" name="safeStock" type="number" min="0" step="0.001" />
-                </div>
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="chem-remark">备注</Label>
-                <Textarea id="chem-remark" name="remark" rows={2} />
-              </div>
-              <div className="flex justify-end">
-                <Button type="submit">新增化学品</Button>
-              </div>
-            </form>
-          </CardContent>
-        </Card>
-      ) : null}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">化学品目录</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            按名称、编码或 CAS 搜索，按类别、危险等级与启用状态筛选；普通角色只读，管理员与安全员可维护。
+          </p>
+        </div>
+        {canManage ? (
+          <Link
+            href="/chemicals/new"
+            className={cn(buttonVariants({}))}
+          >
+            <Plus className="size-4" />
+            新增化学品
+          </Link>
+        ) : null}
+      </div>
 
       <Card>
         <CardHeader>
@@ -213,59 +210,105 @@ export default async function ChemicalsPage({
             <FlaskConical className="size-4" />
             化学品列表
           </CardTitle>
-          <CardDescription>共 {chemicals.length} 种化学品。</CardDescription>
+          <CardDescription>共 {total} 种化学品。</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <form className="flex flex-wrap gap-2">
-            <Input
-              name="q"
-              defaultValue={q}
-              placeholder="搜索编码、名称、CAS 或分类"
-              className="w-full sm:w-80"
-            />
-            <button type="submit" className={cn(buttonVariants({ size: "sm" }))}>
-              <Search className="size-4" />
-              搜索
-            </button>
+          <form className="grid gap-2 md:grid-cols-2 xl:grid-cols-5">
+            <div className="relative xl:col-span-2">
+              <Search className="pointer-events-none absolute left-2.5 top-2 size-4 text-muted-foreground" />
+              <Input
+                name="q"
+                defaultValue={filters.q}
+                placeholder="搜索名称、编码或 CAS"
+                className="pl-8"
+              />
+            </div>
+            <select
+              name="category"
+              defaultValue={filters.category}
+              className="h-8 rounded-lg border border-input bg-transparent px-2.5 text-sm"
+            >
+              <option value="">全部类别</option>
+              {categories.map((item) => (
+                <option key={item.category} value={item.category}>
+                  {item.category}
+                </option>
+              ))}
+            </select>
+            <select
+              name="hazardLevel"
+              defaultValue={filters.hazardLevel}
+              className="h-8 rounded-lg border border-input bg-transparent px-2.5 text-sm"
+            >
+              <option value="">全部危险等级</option>
+              {HAZARD_LEVELS.map((level) => (
+                <option key={level} value={level}>
+                  {HAZARD_LEVEL_LABELS[level]}
+                </option>
+              ))}
+            </select>
+            <div className="flex gap-2">
+              <select
+                name="enabled"
+                defaultValue={filters.enabled}
+                className="h-8 min-w-0 flex-1 rounded-lg border border-input bg-transparent px-2.5 text-sm"
+              >
+                <option value="">全部状态</option>
+                <option value="true">启用</option>
+                <option value="false">停用</option>
+              </select>
+              <Button type="submit" size="sm">
+                筛选
+              </Button>
+              <Link
+                href="/chemicals"
+                className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+              >
+                重置
+              </Link>
+            </div>
           </form>
 
           <div className="overflow-x-auto rounded-lg border">
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>编码</TableHead>
-                  <TableHead>名称</TableHead>
-                  <TableHead>等级</TableHead>
-                  <TableHead>分类 / 规格</TableHead>
-                  <TableHead>预警阈值</TableHead>
-                  <TableHead>安全库存</TableHead>
-                  <TableHead>批次</TableHead>
+                  <TableHead>名称 / 编码</TableHead>
+                  <TableHead>CAS</TableHead>
+                  <TableHead>类别</TableHead>
+                  <TableHead>危险等级</TableHead>
+                  <TableHead>单位</TableHead>
+                  <TableHead>默认阈值</TableHead>
                   <TableHead>状态</TableHead>
-                  {canManage ? <TableHead>操作</TableHead> : null}
+                  <TableHead>操作</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {chemicals.length === 0 ? (
                   <TableRow>
                     <TableCell
-                      colSpan={canManage ? 9 : 8}
-                      className="py-8 text-center text-muted-foreground"
+                      colSpan={8}
+                      className="py-10 text-center text-muted-foreground"
                     >
-                      暂无化学品
+                      未找到符合条件的化学品
                     </TableCell>
                   </TableRow>
                 ) : (
                   chemicals.map((chemical) => (
                     <TableRow key={chemical.id}>
-                      <TableCell className="font-mono text-xs">
-                        {chemical.code}
-                      </TableCell>
                       <TableCell>
-                        <div className="font-medium">{chemical.name}</div>
-                        <div className="text-xs text-muted-foreground">
-                          {chemical.casNo ?? "-"} · {chemical.unit}
+                        <Link
+                          href={`/chemicals/${chemical.id}`}
+                          className="font-medium hover:underline"
+                        >
+                          {chemical.name}
+                        </Link>
+                        <div className="font-mono text-xs text-muted-foreground">
+                          {chemical.code}
                         </div>
                       </TableCell>
+                      <TableCell>{chemical.casNo ?? "-"}</TableCell>
+                      <TableCell>{chemical.category}</TableCell>
                       <TableCell>
                         <Badge
                           variant={
@@ -279,50 +322,90 @@ export default async function ChemicalsPage({
                           {HAZARD_LEVEL_LABELS[chemical.hazardLevel]}
                         </Badge>
                       </TableCell>
-                      <TableCell>
-                        <div>{chemical.category}</div>
-                        <div className="text-xs text-muted-foreground">
-                          {chemical.spec ?? "-"}
-                        </div>
-                      </TableCell>
+                      <TableCell>{chemical.unit}</TableCell>
                       <TableCell className="text-xs">
                         L1 {chemical.nearExpiryDays} 天 / L2{" "}
                         {chemical.criticalExpiryDays} 天
                       </TableCell>
                       <TableCell>
-                        {chemical.safeStock
-                          ? `${chemical.safeStock.toFixed(3)} ${chemical.unit}`
-                          : "-"}
-                      </TableCell>
-                      <TableCell>{chemical._count.batches}</TableCell>
-                      <TableCell>
                         <Badge variant={chemical.enabled ? "default" : "outline"}>
                           {chemical.enabled ? "启用" : "停用"}
                         </Badge>
                       </TableCell>
-                      {canManage ? (
-                        <TableCell>
-                          <form action={toggleChemicalAction}>
-                            <input
-                              type="hidden"
-                              name="chemicalId"
-                              value={chemical.id}
-                            />
-                            <Button
-                              type="submit"
-                              size="sm"
-                              variant="outline"
-                            >
-                              {chemical.enabled ? "停用" : "启用"}
-                            </Button>
-                          </form>
-                        </TableCell>
-                      ) : null}
+                      <TableCell>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Link
+                            href={`/chemicals/${chemical.id}`}
+                            className={cn(
+                              buttonVariants({ variant: "outline", size: "sm" }),
+                            )}
+                          >
+                            详情
+                          </Link>
+                          {canManage ? (
+                            <>
+                              <Link
+                                href={`/chemicals/${chemical.id}/edit`}
+                                className={cn(
+                                  buttonVariants({ variant: "outline", size: "sm" }),
+                                )}
+                              >
+                                编辑
+                              </Link>
+                              <form action={toggleChemicalAction}>
+                                <input
+                                  type="hidden"
+                                  name="chemicalId"
+                                  value={chemical.id}
+                                />
+                                <input
+                                  type="hidden"
+                                  name="returnTo"
+                                  value={currentHref}
+                                />
+                                <Button
+                                  type="submit"
+                                  size="sm"
+                                  variant={
+                                    chemical.enabled ? "outline" : "default"
+                                  }
+                                >
+                                  {chemical.enabled ? "停用" : "启用"}
+                                </Button>
+                              </form>
+                            </>
+                          ) : null}
+                        </div>
+                      </TableCell>
                     </TableRow>
                   ))
                 )}
               </TableBody>
             </Table>
+          </div>
+
+          <div className="flex items-center justify-between">
+            <span className="text-sm text-muted-foreground">
+              第 {page} / {totalPages} 页，共 {total} 条
+            </span>
+            <div className="flex gap-2">
+              {page > 1 ? (
+                <Link
+                  href={buildHref(filters, page - 1)}
+                  className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+                >
+                  上一页
+                </Link>
+              ) : null}
+              {page < totalPages ? (
+                <Link
+                  href={buildHref(filters, page + 1)}
+                  className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+                >
+                  下一页
+                </Link>
+              ) : null}
+            </div>
           </div>
         </CardContent>
       </Card>
