@@ -14,6 +14,7 @@ import {
 import { buildAuditData } from "@/lib/audit";
 import {
   assertRequisitionTransition,
+  getBatchStatusAfterReturn,
   getNextRequisitionStatus,
   getStatusForCurrentStep,
 } from "@/lib/domain/lifecycle";
@@ -310,7 +311,8 @@ export async function cancelRequisition(input: {
   }
   if (
     requisition.status !== RequisitionStatus.PENDING_TEACHER &&
-    requisition.status !== RequisitionStatus.PENDING_SAFETY
+    requisition.status !== RequisitionStatus.PENDING_SAFETY &&
+    requisition.status !== RequisitionStatus.PENDING_ADMIN
   ) {
     throw new BusinessError("只能撤回待审批状态的领用申请");
   }
@@ -468,246 +470,318 @@ export async function issueRequisition(input: {
   requisitionId: string;
   ip: string;
 }) {
-  const requisition = await prisma.requisition.findUnique({
-    where: { id: input.requisitionId },
-    select: {
-      id: true,
-      requisitionNo: true,
-      quantity: true,
-      unit: true,
-      status: true,
-      batch: {
-        select: {
-          id: true,
-          batchNo: true,
-          expiryDate: true,
-          availableQuantity: true,
-          status: true,
+  const canIssueAsSafety =
+    input.actor.role === Role.SAFETY_OFFICER &&
+    (await hasPermission(input.actor, PERMISSIONS.APPROVAL_SAFETY));
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      return await prisma.$transaction(
+        async (tx) => {
+          const requisition = await tx.requisition.findUnique({
+            where: { id: input.requisitionId },
+            select: {
+              id: true,
+              requisitionNo: true,
+              applicantId: true,
+              quantity: true,
+              unit: true,
+              status: true,
+              batch: {
+                select: {
+                  id: true,
+                  batchNo: true,
+                  expiryDate: true,
+                  availableQuantity: true,
+                  status: true,
+                },
+              },
+            },
+          });
+          if (!requisition) {
+            throw new BusinessError("领用申请不存在");
+          }
+          if (
+            requisition.applicantId !== input.actor.id &&
+            input.actor.role !== Role.ADMIN &&
+            !canIssueAsSafety
+          ) {
+            throw new BusinessError("当前账号无权确认该申请的领用");
+          }
+          if (requisition.status !== RequisitionStatus.APPROVED) {
+            throw new BusinessError("只有已通过待领用的申请才能确认领用");
+          }
+
+          const { batch } = requisition;
+          if (batch.status !== BatchStatus.IN_STOCK) {
+            throw new BusinessError("批次当前不可出库");
+          }
+          if (isExpired(batch.expiryDate)) {
+            throw new BusinessError("批次已过期，禁止出库");
+          }
+          if (Number(requisition.quantity) > Number(batch.availableQuantity)) {
+            throw new BusinessError("批次可用库存不足，无法出库");
+          }
+
+          assertRequisitionTransition(
+            requisition.status,
+            RequisitionStatus.ISSUED,
+          );
+
+          const quantity = Number(requisition.quantity);
+          const availableAfter = Number(batch.availableQuantity) - quantity;
+          const nextBatchStatus =
+            availableAfter <= 0
+              ? BatchStatus.EXHAUSTED
+              : BatchStatus.IN_STOCK;
+
+          const requisitionUpdated = await tx.requisition.updateMany({
+            where: {
+              id: requisition.id,
+              status: RequisitionStatus.APPROVED,
+            },
+            data: {
+              status: RequisitionStatus.ISSUED,
+              issuedAt: new Date(),
+            },
+          });
+          if (requisitionUpdated.count !== 1) {
+            throw new BusinessError(
+              "该申请已被其他操作处理，请刷新后重试",
+            );
+          }
+
+          const batchUpdated = await tx.batch.updateMany({
+            where: {
+              id: batch.id,
+              status: BatchStatus.IN_STOCK,
+              availableQuantity: { gte: requisition.quantity },
+            },
+            data: {
+              availableQuantity: availableAfter.toFixed(3),
+              status: nextBatchStatus,
+            },
+          });
+          if (batchUpdated.count !== 1) {
+            throw new BusinessError(
+              "批次库存或状态已变化，请刷新后重试",
+            );
+          }
+
+          await tx.inventoryTransaction.create({
+            data: {
+              batchId: batch.id,
+              type: InventoryTxType.REQUISITION_OUT,
+              quantity: (-quantity).toFixed(3),
+              balanceAfter: availableAfter.toFixed(3),
+              refType: "REQUISITION",
+              refId: requisition.id,
+              operatorId: input.actor.id,
+              remark: "确认领用出库",
+            },
+          });
+
+          await tx.auditLog.create({
+            data: buildAuditData(
+              {
+                actor: input.actor,
+                module: "Requisition",
+                action: "确认领用出库",
+                targetType: "Requisition",
+                targetId: requisition.id,
+                detail: {
+                  requisitionNo: requisition.requisitionNo,
+                  batchNo: batch.batchNo,
+                  quantity: requisition.quantity.toString(),
+                  unit: requisition.unit,
+                  balanceAfter: availableAfter.toFixed(3),
+                },
+              },
+              input.ip,
+            ),
+          });
         },
-      },
-    },
-  });
-  if (!requisition) {
-    throw new BusinessError("领用申请不存在");
-  }
-  if (requisition.status !== RequisitionStatus.APPROVED) {
-    throw new BusinessError("只有已通过待领用的申请才能确认领用");
-  }
-  const { batch } = requisition;
-  if (batch.status !== BatchStatus.IN_STOCK) {
-    throw new BusinessError("批次当前不可出库");
-  }
-  if (isExpired(batch.expiryDate)) {
-    throw new BusinessError("批次已过期，禁止出库");
-  }
-  if (Number(requisition.quantity) > Number(batch.availableQuantity)) {
-    throw new BusinessError("批次可用库存不足，无法出库");
+        { isolationLevel: "Serializable" },
+      );
+    } catch (error) {
+      if (error instanceof BusinessError) {
+        throw error;
+      }
+      if (isRetryableTransactionError(error)) {
+        continue;
+      }
+      throw error;
+    }
   }
 
-  assertRequisitionTransition(
-    requisition.status,
-    RequisitionStatus.ISSUED,
-  );
-
-  const availableAfter =
-    Number(batch.availableQuantity) - Number(requisition.quantity);
-  const nextBatchStatus =
-    availableAfter <= 0 ? BatchStatus.EXHAUSTED : BatchStatus.IN_STOCK;
-
-  await prisma.$transaction(async (tx) => {
-    await tx.batch.update({
-      where: { id: batch.id },
-      data: {
-        availableQuantity: availableAfter.toFixed(3),
-        status: nextBatchStatus,
-      },
-    });
-
-    await tx.inventoryTransaction.create({
-      data: {
-        batchId: batch.id,
-        type: InventoryTxType.REQUISITION_OUT,
-        quantity: (-Number(requisition.quantity)).toFixed(3),
-        balanceAfter: availableAfter.toFixed(3),
-        refType: "REQUISITION",
-        refId: requisition.id,
-        operatorId: input.actor.id,
-        remark: "确认领用出库",
-      },
-    });
-
-    await tx.requisition.update({
-      where: { id: requisition.id },
-      data: {
-        status: RequisitionStatus.ISSUED,
-        issuedAt: new Date(),
-      },
-    });
-
-    await tx.auditLog.create({
-      data: buildAuditData(
-        {
-          actor: input.actor,
-          module: "Requisition",
-          action: "确认领用出库",
-          targetType: "Requisition",
-          targetId: requisition.id,
-          detail: {
-            requisitionNo: requisition.requisitionNo,
-            batchNo: batch.batchNo,
-            quantity: requisition.quantity.toString(),
-            unit: requisition.unit,
-            balanceAfter: availableAfter.toFixed(3),
-          },
-        },
-        input.ip,
-      ),
-    });
-  });
+  throw new BusinessError("确认领用失败，请稍后重试");
 }
 
 export async function registerUsage(input: {
   actor: ServiceActor;
   requisitionId: string;
   usedQuantity: string;
-  returnedQuantity: string;
   usageDate: Date;
   remark?: string | null;
   ip: string;
 }) {
-  const requisition = await prisma.requisition.findUnique({
-    where: { id: input.requisitionId },
-    select: {
-      id: true,
-      requisitionNo: true,
-      applicantId: true,
-      quantity: true,
-      unit: true,
-      status: true,
-      batch: {
-        select: {
-          id: true,
-          batchNo: true,
-          expiryDate: true,
-          availableQuantity: true,
-          status: true,
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      return await prisma.$transaction(
+        async (tx) => {
+          const requisition = await tx.requisition.findUnique({
+            where: { id: input.requisitionId },
+            select: {
+              id: true,
+              requisitionNo: true,
+              applicantId: true,
+              quantity: true,
+              unit: true,
+              status: true,
+              batch: {
+                select: {
+                  id: true,
+                  batchNo: true,
+                  expiryDate: true,
+                  availableQuantity: true,
+                  status: true,
+                },
+              },
+            },
+          });
+          if (!requisition) {
+            throw new BusinessError("领用申请不存在");
+          }
+          if (
+            requisition.applicantId !== input.actor.id &&
+            input.actor.role !== Role.ADMIN &&
+            input.actor.role !== Role.SAFETY_OFFICER
+          ) {
+            throw new BusinessError("只能登记自己的使用记录");
+          }
+          if (requisition.status !== RequisitionStatus.ISSUED) {
+            throw new BusinessError("只有已领用待使用的申请才能登记使用");
+          }
+
+          const usedQuantity = parseDecimal3(
+            input.usedQuantity,
+            "实际使用量",
+            { allowZero: true },
+          );
+          const quantity = Number(requisition.quantity);
+          if (Number(usedQuantity) > quantity) {
+            throw new BusinessError("实际使用量不能超过申请数量");
+          }
+          const returnedQuantity = (quantity - Number(usedQuantity)).toFixed(
+            3,
+          );
+          const remark = input.remark?.trim() || null;
+          if (Number(usedQuantity) === 0 && !remark) {
+            throw new BusinessError(
+              "实际用量为 0 时必须填写整单退回原因",
+            );
+          }
+
+          assertRequisitionTransition(
+            requisition.status,
+            RequisitionStatus.USED,
+          );
+
+          const requisitionUpdated = await tx.requisition.updateMany({
+            where: {
+              id: requisition.id,
+              status: RequisitionStatus.ISSUED,
+            },
+            data: {
+              status: RequisitionStatus.USED,
+              usedAt: new Date(),
+            },
+          });
+          if (requisitionUpdated.count !== 1) {
+            throw new BusinessError(
+              "该申请已登记使用或状态已变化，请刷新后重试",
+            );
+          }
+
+          const usage = await tx.usageRecord.create({
+            data: {
+              requisitionId: requisition.id,
+              usedQuantity,
+              returnedQuantity,
+              usageDate: input.usageDate,
+              operatorId: input.actor.id,
+              remark,
+            },
+            select: { id: true },
+          });
+
+          if (Number(returnedQuantity) > 0) {
+            const { batch } = requisition;
+            if (batch.status === BatchStatus.DISPOSED) {
+              throw new BusinessError("批次已处置，不能回库");
+            }
+
+            const availableAfter =
+              Number(batch.availableQuantity) + Number(returnedQuantity);
+            const nextBatchStatus = getBatchStatusAfterReturn(
+              batch.status,
+              isExpired(batch.expiryDate),
+            );
+
+            await tx.batch.update({
+              where: { id: batch.id },
+              data: {
+                availableQuantity: availableAfter.toFixed(3),
+                status: nextBatchStatus,
+              },
+            });
+
+            await tx.inventoryTransaction.create({
+              data: {
+                batchId: batch.id,
+                type: InventoryTxType.RETURN,
+                quantity: returnedQuantity,
+                balanceAfter: availableAfter.toFixed(3),
+                refType: "USAGE",
+                refId: usage.id,
+                operatorId: input.actor.id,
+                remark: "使用登记剩余量回库",
+              },
+            });
+          }
+
+          await tx.auditLog.create({
+            data: buildAuditData(
+              {
+                actor: input.actor,
+                module: "Usage",
+                action: "提交使用登记",
+                targetType: "Requisition",
+                targetId: requisition.id,
+                detail: {
+                  requisitionNo: requisition.requisitionNo,
+                  usedQuantity,
+                  returnedQuantity,
+                  unit: requisition.unit,
+                  remark,
+                },
+              },
+              input.ip,
+            ),
+          });
         },
-      },
-    },
-  });
-  if (!requisition) {
-    throw new BusinessError("领用申请不存在");
-  }
-  if (requisition.applicantId !== input.actor.id) {
-    throw new BusinessError("只能登记自己的使用记录");
-  }
-  if (requisition.status !== RequisitionStatus.ISSUED) {
-    throw new BusinessError("只有已领用待使用的申请才能登记使用");
-  }
-
-  const usedQuantity = parseDecimal3(
-    input.usedQuantity,
-    "实际使用量",
-    { allowZero: true },
-  );
-  const returnedQuantity = parseDecimal3(
-    input.returnedQuantity,
-    "回库数量",
-    { allowZero: true },
-  );
-  const total = Number(usedQuantity) + Number(returnedQuantity);
-  if (total <= 0) {
-    throw new BusinessError("使用量与回库量不能同时为 0");
-  }
-  if (total > Number(requisition.quantity)) {
-    throw new BusinessError("使用量与回库量之和不能超过领用量");
-  }
-  if (
-    Number(returnedQuantity) > 0 &&
-    requisition.batch.status === BatchStatus.DISPOSED
-  ) {
-    throw new BusinessError("批次已处置，不能回库");
-  }
-
-  assertRequisitionTransition(
-    requisition.status,
-    RequisitionStatus.USED,
-  );
-
-  await prisma.$transaction(async (tx) => {
-    const usage = await tx.usageRecord.create({
-      data: {
-        requisitionId: requisition.id,
-        usedQuantity,
-        returnedQuantity,
-        usageDate: input.usageDate,
-        operatorId: input.actor.id,
-        remark: input.remark?.trim() || null,
-      },
-      select: { id: true },
-    });
-
-    if (Number(returnedQuantity) > 0) {
-      const availableAfter =
-        Number(requisition.batch.availableQuantity) + Number(returnedQuantity);
-      const expired = isExpired(requisition.batch.expiryDate);
-      let nextBatchStatus = requisition.batch.status;
-      if (expired) {
-        nextBatchStatus = BatchStatus.EXPIRED_LOCKED;
-      } else if (
-        requisition.batch.status === BatchStatus.EXHAUSTED &&
-        availableAfter > 0
-      ) {
-        nextBatchStatus = BatchStatus.IN_STOCK;
+        { isolationLevel: "Serializable" },
+      );
+    } catch (error) {
+      if (error instanceof BusinessError) {
+        throw error;
       }
-
-      await tx.batch.update({
-        where: { id: requisition.batch.id },
-        data: {
-          availableQuantity: availableAfter.toFixed(3),
-          status: nextBatchStatus,
-        },
-      });
-
-      await tx.inventoryTransaction.create({
-        data: {
-          batchId: requisition.batch.id,
-          type: InventoryTxType.RETURN,
-          quantity: returnedQuantity,
-          balanceAfter: availableAfter.toFixed(3),
-          refType: "USAGE",
-          refId: usage.id,
-          operatorId: input.actor.id,
-          remark: "使用登记剩余量回库",
-        },
-      });
+      if (isRetryableTransactionError(error)) {
+        continue;
+      }
+      throw error;
     }
+  }
 
-    await tx.requisition.update({
-      where: { id: requisition.id },
-      data: {
-        status: RequisitionStatus.USED,
-        usedAt: new Date(),
-      },
-    });
-
-    await tx.auditLog.create({
-      data: buildAuditData(
-        {
-          actor: input.actor,
-          module: "Usage",
-          action: "提交使用登记",
-          targetType: "Requisition",
-          targetId: requisition.id,
-          detail: {
-            requisitionNo: requisition.requisitionNo,
-            usedQuantity,
-            returnedQuantity,
-            unit: requisition.unit,
-          },
-        },
-        input.ip,
-      ),
-    });
-  });
+  throw new BusinessError("使用登记失败，请稍后重试");
 }

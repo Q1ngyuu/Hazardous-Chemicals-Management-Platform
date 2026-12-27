@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import {
   ApprovalAction,
+  BatchStatus,
   RequisitionStatus,
   Role,
 } from "@/generated/prisma/client";
 import {
   canTransitionRequisition,
+  getBatchStatusAfterReturn,
   getNextRequisitionStatus,
   getStatusForCurrentStep,
 } from "@/lib/domain/lifecycle";
@@ -72,6 +74,21 @@ describe("领用申请状态机", () => {
     expect(
       getNextRequisitionStatus(chain, 2, ApprovalAction.APPROVE),
     ).toBe(RequisitionStatus.APPROVED);
+  });
+
+  it("余量回库按有效期恢复或锁定批次", () => {
+    expect(
+      getBatchStatusAfterReturn(BatchStatus.EXHAUSTED, false),
+    ).toBe(BatchStatus.IN_STOCK);
+    expect(
+      getBatchStatusAfterReturn(BatchStatus.EXHAUSTED, true),
+    ).toBe(BatchStatus.EXPIRED_LOCKED);
+    expect(
+      getBatchStatusAfterReturn(BatchStatus.IN_STOCK, false),
+    ).toBe(BatchStatus.IN_STOCK);
+    expect(
+      getBatchStatusAfterReturn(BatchStatus.EXPIRED_LOCKED, false),
+    ).toBe(BatchStatus.EXPIRED_LOCKED);
   });
 
   it("驳回只能从审批中状态进入，已通过后不能回退", () => {

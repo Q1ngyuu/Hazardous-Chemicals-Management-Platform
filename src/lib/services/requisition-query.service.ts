@@ -24,7 +24,9 @@ import {
 import { prisma } from "@/lib/prisma";
 import {
   canApproveStep,
+  hasPermission,
   parseApproverRoles,
+  PERMISSIONS,
 } from "@/lib/rbac";
 
 export type RequisitionViewer = {
@@ -160,6 +162,8 @@ export type RequisitionDetail = {
     remark: string | null;
   } | null;
   canWithdraw: boolean;
+  canIssue: boolean;
+  canRegisterUsage: boolean;
 };
 
 export type RequisitionDetailResult =
@@ -683,6 +687,19 @@ export async function getRequisitionDetailForViewer(
     canWithdraw:
       requisition.applicantId === actor.id &&
       (requisition.status === RequisitionStatus.PENDING_TEACHER ||
-        requisition.status === RequisitionStatus.PENDING_SAFETY),
+        requisition.status === RequisitionStatus.PENDING_SAFETY ||
+        requisition.status === RequisitionStatus.PENDING_ADMIN),
+    canIssue:
+      requisition.status === RequisitionStatus.APPROVED &&
+      (requisition.applicantId === actor.id ||
+        actor.role === Role.ADMIN ||
+        (actor.role === Role.SAFETY_OFFICER &&
+          (await hasPermission(actor, PERMISSIONS.APPROVAL_SAFETY)))),
+    canRegisterUsage:
+      requisition.status === RequisitionStatus.ISSUED &&
+      (requisition.applicantId === actor.id ||
+        actor.role === Role.ADMIN ||
+        actor.role === Role.SAFETY_OFFICER) &&
+      (await hasPermission(actor, PERMISSIONS.USAGE_CREATE)),
   };
 }

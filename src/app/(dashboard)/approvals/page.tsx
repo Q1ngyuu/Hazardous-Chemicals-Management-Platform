@@ -201,6 +201,7 @@ export default async function ApprovalsPage({
                       name="requisitionId"
                       value={requisition.id}
                     />
+                    <input type="hidden" name="returnTo" value="/approvals" />
                     <Button type="submit" size="sm">
                       确认领用
                     </Button>

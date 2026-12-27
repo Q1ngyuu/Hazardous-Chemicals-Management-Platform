@@ -6,7 +6,7 @@ import { z } from "zod";
 
 import { ApprovalAction } from "@/generated/prisma/client";
 import { getAuditIp } from "@/lib/audit";
-import { requirePermission } from "@/lib/auth";
+import { requirePermission, requireUser } from "@/lib/auth";
 import { PERMISSIONS } from "@/lib/rbac";
 import {
   BusinessError,
@@ -26,6 +26,22 @@ export type ApprovalActionState = {
 
 function errorMessage(error: unknown): string {
   return error instanceof BusinessError ? error.message : "操作失败，请稍后重试";
+}
+
+function resolveReturnTo(
+  value: FormDataEntryValue | null,
+  fallback: string,
+): string {
+  if (value === "/approvals" || value === "/usage") {
+    return value;
+  }
+  if (
+    typeof value === "string" &&
+    /^\/requisitions\/[^/?#]+$/.test(value)
+  ) {
+    return value;
+  }
+  return fallback;
 }
 
 function field(formData: FormData, name: string): string {
@@ -134,10 +150,11 @@ export async function processApprovalAction(
 }
 
 export async function issueRequisitionAction(formData: FormData): Promise<void> {
-  const actor = await requirePermission(PERMISSIONS.APPROVAL_SAFETY);
+  const actor = await requireUser();
   const id = idSchema.safeParse(formData.get("requisitionId"));
+  const returnTo = resolveReturnTo(formData.get("returnTo"), "/approvals");
   if (!id.success) {
-    redirect("/approvals?error=请求参数无效");
+    redirect(`${returnTo}?error=请求参数无效`);
   }
 
   try {
@@ -147,22 +164,27 @@ export async function issueRequisitionAction(formData: FormData): Promise<void> 
       ip: await getAuditIp(),
     });
   } catch (error) {
-    redirect(`/approvals?error=${encodeURIComponent(errorMessage(error))}`);
+    redirect(
+      `${returnTo}?error=${encodeURIComponent(errorMessage(error))}`,
+    );
   }
 
   revalidatePath("/approvals");
   revalidatePath("/requisitions");
+  revalidatePath(`/requisitions/${id.data}`);
   revalidatePath("/batches");
+  revalidatePath("/usage");
   revalidatePath("/dashboard");
-  redirect("/approvals?message=issued");
+  redirect(`${returnTo}?message=issued`);
 }
 
 export async function registerUsageAction(formData: FormData): Promise<void> {
   const actor = await requirePermission(PERMISSIONS.USAGE_CREATE);
   const id = idSchema.safeParse(formData.get("requisitionId"));
+  const returnTo = resolveReturnTo(formData.get("returnTo"), "/usage");
   const usageDate = parseDateField(field(formData, "usageDate"));
   if (!id.success || !usageDate) {
-    redirect("/usage?error=请求参数无效");
+    redirect(`${returnTo}?error=请求参数无效`);
   }
 
   try {
@@ -170,18 +192,20 @@ export async function registerUsageAction(formData: FormData): Promise<void> {
       actor,
       requisitionId: id.data,
       usedQuantity: field(formData, "usedQuantity"),
-      returnedQuantity: field(formData, "returnedQuantity"),
       usageDate,
       remark: field(formData, "remark") || null,
       ip: await getAuditIp(),
     });
   } catch (error) {
-    redirect(`/usage?error=${encodeURIComponent(errorMessage(error))}`);
+    redirect(
+      `${returnTo}?error=${encodeURIComponent(errorMessage(error))}`,
+    );
   }
 
   revalidatePath("/usage");
   revalidatePath("/requisitions");
+  revalidatePath(`/requisitions/${id.data}`);
   revalidatePath("/batches");
   revalidatePath("/dashboard");
-  redirect("/usage?message=used");
+  redirect(`${returnTo}?message=used`);
 }

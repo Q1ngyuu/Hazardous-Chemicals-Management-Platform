@@ -1,8 +1,8 @@
 import {
   ApprovalAction,
+  BatchStatus,
   RequisitionStatus,
   Role,
-  type BatchStatus,
 } from "@/generated/prisma/client";
 
 export const REQUISITION_TRANSITIONS: Record<
@@ -64,6 +64,19 @@ export function assertRequisitionTransition(
   if (!canTransitionRequisition(from, to)) {
     throw new Error(`不允许的领用状态流转：${from} → ${to}`);
   }
+}
+
+export function getBatchStatusAfterReturn(
+  currentStatus: BatchStatus,
+  expired: boolean,
+): BatchStatus {
+  if (expired) {
+    return BatchStatus.EXPIRED_LOCKED;
+  }
+  if (currentStatus === BatchStatus.EXHAUSTED) {
+    return BatchStatus.IN_STOCK;
+  }
+  return currentStatus;
 }
 
 export function statusForApprovalRole(role: Role): RequisitionStatus {

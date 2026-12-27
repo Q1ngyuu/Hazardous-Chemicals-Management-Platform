@@ -5,11 +5,17 @@ import { format } from "date-fns";
 import {
   ArrowLeft,
   ClipboardList,
+  FilePenLine,
   History,
+  PackageCheck,
   Undo2,
 } from "lucide-react";
 
-import { cancelRequisitionAction } from "@/actions/requisitions";
+import {
+  cancelRequisitionAction,
+  issueRequisitionAction,
+  registerUsageAction,
+} from "@/actions/requisitions";
 import { ActionToast } from "@/components/shared/action-toast";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -20,6 +26,9 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import {
   RequisitionStatus,
 } from "@/generated/prisma/client";
@@ -48,6 +57,12 @@ function getFlash(
   }
   if (message === "cancelled") {
     return { tone: "success", text: "领用申请已撤回" };
+  }
+  if (message === "issued") {
+    return { tone: "success", text: "已确认领用并扣减库存" };
+  }
+  if (message === "used") {
+    return { tone: "success", text: "使用登记已完成" };
   }
   if (error) {
     return { tone: "error", text: error };
@@ -134,6 +149,7 @@ export default async function RequisitionDetailPage({
         ]
       : []),
   ].sort((a, b) => a.time.getTime() - b.time.getTime());
+  const today = format(new Date(), "yyyy-MM-dd");
 
   return (
     <div className="space-y-6">
@@ -205,6 +221,121 @@ export default async function RequisitionDetailPage({
         <div className="rounded-lg border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
           当前申请仍在待审批状态，申请人可撤回；撤回后状态将变为已取消。
         </div>
+      ) : null}
+
+      {requisition.canIssue ? (
+        <Card className="border-primary/30">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <PackageCheck className="size-4" />
+              确认领用
+            </CardTitle>
+            <CardDescription>
+              确认后会在事务中再次校验批次状态、有效期与库存，扣减可用量并写入
+              REQUISITION_OUT 库存流水。
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form
+              action={issueRequisitionAction}
+              className="flex flex-wrap items-center justify-between gap-3"
+            >
+              <input
+                type="hidden"
+                name="requisitionId"
+                value={requisition.id}
+              />
+              <input
+                type="hidden"
+                name="returnTo"
+                value={`/requisitions/${requisition.id}`}
+              />
+              <p className="text-sm text-muted-foreground">
+                当前批次可用库存 {requisition.batchAvailableQuantity}{" "}
+                {requisition.unit}，本次领用 {requisition.quantity}{" "}
+                {requisition.unit}。
+              </p>
+              <Button type="submit">
+                <PackageCheck className="size-4" />
+                确认领用
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {requisition.canRegisterUsage ? (
+        <Card className="border-primary/30">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <FilePenLine className="size-4" />
+              使用登记
+            </CardTitle>
+            <CardDescription>
+              填写实际使用量，系统按“申请数量 - 实际使用量”自动计算回库量；实际用量为
+              0 时按整单退回处理，必须填写原因。
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form action={registerUsageAction} className="space-y-4">
+              <input
+                type="hidden"
+                name="requisitionId"
+                value={requisition.id}
+              />
+              <input
+                type="hidden"
+                name="returnTo"
+                value={`/requisitions/${requisition.id}`}
+              />
+              <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="usage-quantity">
+                    实际使用量（{requisition.unit}）
+                  </Label>
+                  <Input
+                    id="usage-quantity"
+                    name="usedQuantity"
+                    type="number"
+                    min="0"
+                    max={requisition.quantity}
+                    step="0.001"
+                    defaultValue={requisition.quantity}
+                    required
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="usage-date">使用日期</Label>
+                  <Input
+                    id="usage-date"
+                    name="usageDate"
+                    type="date"
+                    defaultValue={today}
+                    required
+                  />
+                </div>
+                <div className="space-y-1.5 md:col-span-2 xl:col-span-1">
+                  <Label htmlFor="usage-remark">
+                    备注 / 整单退回原因
+                  </Label>
+                  <Textarea
+                    id="usage-remark"
+                    name="remark"
+                    rows={1}
+                    placeholder="实际用量为 0 时必填"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-muted-foreground">
+                  回库量为申请数量与实际使用量之差；若批次原为 EXHAUSTED，回库后将按有效期恢复
+                  IN_STOCK 或置为 EXPIRED_LOCKED。
+                </p>
+                <Button type="submit">提交使用登记</Button>
+              </div>
+            </form>
+          </CardContent>
+        </Card>
       ) : null}
 
       <div className="grid gap-6 xl:grid-cols-3">
@@ -322,6 +453,39 @@ export default async function RequisitionDetailPage({
                   {format(requisition.usedAt, "yyyy-MM-dd HH:mm")}
                 </div>
               </div>
+            ) : null}
+            {requisition.usage ? (
+              <>
+                <div>
+                  <div className="text-xs text-muted-foreground">
+                    实际使用量
+                  </div>
+                  <div className="mt-1">
+                    {requisition.usage.usedQuantity} {requisition.unit}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-muted-foreground">回库数量</div>
+                  <div className="mt-1">
+                    {requisition.usage.returnedQuantity}{" "}
+                    {requisition.unit}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-muted-foreground">使用日期</div>
+                  <div className="mt-1">
+                    {format(requisition.usage.usageDate, "yyyy-MM-dd")}
+                  </div>
+                </div>
+                {requisition.usage.remark ? (
+                  <div>
+                    <div className="text-xs text-muted-foreground">
+                      备注 / 退回原因
+                    </div>
+                    <div className="mt-1">{requisition.usage.remark}</div>
+                  </div>
+                ) : null}
+              </>
             ) : null}
           </CardContent>
         </Card>
