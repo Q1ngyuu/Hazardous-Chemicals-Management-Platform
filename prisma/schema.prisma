@@ -95,6 +95,7 @@ model User {
   approvals             ApprovalRecord[]       @relation("ApprovalApprover")
   usageRecords          UsageRecord[]          @relation("UsageOperator")
   handledWaste          WasteRecord[]          @relation("WasteHandler")
+  createdWaste          WasteRecord[]          @relation("WasteCreator")
   inventoryTransactions InventoryTransaction[] @relation("InventoryOperator")
   handledAlerts         Alert[]                @relation("AlertHandler")
   auditLogs             AuditLog[]             @relation("AuditUser")
@@ -249,9 +250,11 @@ model WasteRecord {
   status          WasteStatus @default(GENERATED)
   handoverDate    DateTime?
   disposalCompany String?
+  receiver        String?
   disposalMethod  String?
   disposedAt      DateTime?
   handlerId       String?
+  createdById     String?
   remark          String?
   createdAt       DateTime    @default(now())
   updatedAt       DateTime    @updatedAt
@@ -259,6 +262,9 @@ model WasteRecord {
   requisition Requisition? @relation(fields: [requisitionId], references: [id], onDelete: SetNull)
   batch       Batch?       @relation("WasteBatch", fields: [batchId], references: [id], onDelete: SetNull)
   handler     User?        @relation("WasteHandler", fields: [handlerId], references: [id], onDelete: SetNull)
+  creator     User?        @relation("WasteCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([createdById])
 }
 
 model AuditLog {

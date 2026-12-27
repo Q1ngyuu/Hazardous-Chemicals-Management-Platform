@@ -9,6 +9,7 @@ import {
   HazardLevel,
   RequisitionStatus,
   Role,
+  WasteStatus,
   type Prisma,
 } from "@/generated/prisma/client";
 import { resolveQuota } from "@/lib/domain/quota";
@@ -161,6 +162,16 @@ export type RequisitionDetail = {
     usageDate: Date;
     remark: string | null;
   } | null;
+  wasteRecords: Array<{
+    id: string;
+    wasteNo: string;
+    chemicalName: string;
+    category: string;
+    quantity: string;
+    unit: string;
+    status: WasteStatus;
+    createdAt: Date;
+  }>;
   canWithdraw: boolean;
   canIssue: boolean;
   canRegisterUsage: boolean;
@@ -589,6 +600,19 @@ export async function getRequisitionDetailForViewer(
           remark: true,
         },
       },
+      wasteRecords: {
+        orderBy: { createdAt: "desc" },
+        select: {
+          id: true,
+          wasteNo: true,
+          chemicalName: true,
+          category: true,
+          quantity: true,
+          unit: true,
+          status: true,
+          createdAt: true,
+        },
+      },
     },
   });
   if (!requisition) {
@@ -684,6 +708,16 @@ export async function getRequisitionDetailForViewer(
           remark: requisition.usageRecord.remark,
         }
       : null,
+    wasteRecords: requisition.wasteRecords.map((waste) => ({
+      id: waste.id,
+      wasteNo: waste.wasteNo,
+      chemicalName: waste.chemicalName,
+      category: waste.category,
+      quantity: waste.quantity.toFixed(3),
+      unit: waste.unit,
+      status: waste.status,
+      createdAt: waste.createdAt,
+    })),
     canWithdraw:
       requisition.applicantId === actor.id &&
       (requisition.status === RequisitionStatus.PENDING_TEACHER ||

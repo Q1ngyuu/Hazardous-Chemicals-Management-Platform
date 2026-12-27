@@ -1,17 +1,18 @@
 "use server";
 
-import { randomUUID } from "node:crypto";
-
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { format } from "date-fns";
 import { z } from "zod";
 
-import { WasteStatus } from "@/generated/prisma/client";
-import { buildAuditData, getAuditIp } from "@/lib/audit";
+import { getAuditIp } from "@/lib/audit";
 import { requirePermission } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
 import { PERMISSIONS } from "@/lib/rbac";
+import { BusinessError } from "@/lib/services/business-error";
+import {
+  advanceWaste,
+  createScrapWasteForBatch,
+  createWaste,
+} from "@/lib/services/waste.service";
 
 const text = z
   .string()
@@ -20,189 +21,166 @@ const text = z
   .optional()
   .transform((value) => value || null);
 
+const dateText = z
+  .string()
+  .trim()
+  .optional()
+  .transform((value) => value || null);
+
 const createSchema = z.object({
-  chemicalName: z.string().trim().min(1, "废液名称不能为空").max(100),
+  usageRecordId: z.string().trim().optional(),
+  batchId: z.string().trim().optional(),
+  chemicalName: z.string().trim().max(100).optional(),
   category: z.string().trim().min(1, "废液类别不能为空").max(100),
   quantity: z
     .string()
     .trim()
-    .regex(/^\d+(\.\d{1,3})?$/, "废液数量必须是最多三位小数的数字"),
-  unit: z.string().trim().min(1, "单位不能为空").max(20),
+    .regex(/^\d+(\.\d{1,3})?$/, "废液数量必须是最多三位小数的正数"),
+  unit: z.string().trim().max(20).optional(),
   container: text,
-  generationDate: z.string().min(1, "产生日期不能为空"),
+  generationDate: z.string().trim().min(1, "产生日期不能为空"),
   storageLocation: text,
-  batchId: z.string().optional(),
   remark: text,
 });
 
-const handleSchema = z.object({ wasteId: z.string().min(1) });
+const advanceSchema = z.object({
+  wasteId: z.string().min(1),
+  storageLocation: text,
+  handoverDate: dateText,
+  disposalCompany: text,
+  receiver: text,
+  disposalMethod: text,
+  disposalDate: dateText,
+});
+
+const scrapSchema = z.object({
+  batchId: z.string().min(1),
+});
+
+function errorMessage(error: unknown): string {
+  return error instanceof BusinessError
+    ? error.message
+    : "操作失败，请稍后重试";
+}
+
+function parseDateText(value: string | null): Date | null {
+  if (!value) {
+    return null;
+  }
+  const date = new Date(`${value}T12:00:00`);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
 
 export async function createWasteAction(formData: FormData): Promise<void> {
   const actor = await requirePermission(PERMISSIONS.WASTE_CREATE);
   const parsed = createSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) {
     redirect(
-      `/waste?error=${encodeURIComponent(
+      `/waste/new?error=${encodeURIComponent(
         parsed.error.issues[0]?.message ?? "请求参数无效",
       )}`,
     );
   }
   const data = parsed.data;
-  const generationDate = new Date(`${data.generationDate}T12:00:00`);
-  if (Number.isNaN(generationDate.getTime())) {
-    redirect("/waste?error=产生日期格式无效");
-  }
-  const quantity = Number(data.quantity);
-  if (!Number.isFinite(quantity) || quantity <= 0) {
-    redirect("/waste?error=废液数量必须大于 0");
+  const generationDate = parseDateText(data.generationDate);
+  if (!generationDate) {
+    redirect("/waste/new?error=产生日期格式无效");
   }
 
-  if (data.batchId) {
-    const batch = await prisma.batch.findUnique({
-      where: { id: data.batchId },
-      select: { id: true },
+  let waste;
+  try {
+    waste = await createWaste({
+      actor,
+      usageRecordId: data.usageRecordId || null,
+      batchId: data.batchId || null,
+      chemicalName: data.chemicalName ?? "",
+      category: data.category,
+      quantity: data.quantity,
+      unit: data.unit ?? "",
+      container: data.container,
+      generationDate,
+      storageLocation: data.storageLocation,
+      remark: data.remark,
+      ip: await getAuditIp(),
     });
-    if (!batch) {
-      redirect("/waste?error=关联批次不存在");
-    }
+  } catch (error) {
+    redirect(`/waste/new?error=${encodeURIComponent(errorMessage(error))}`);
   }
-
-  const wasteNo = `WS-${format(new Date(), "yyyyMMddHHmmss")}-${randomUUID()
-    .slice(0, 4)
-    .toUpperCase()}`;
-  const ip = await getAuditIp();
-
-  await prisma.$transaction(async (tx) => {
-    const waste = await tx.wasteRecord.create({
-      data: {
-        wasteNo,
-        chemicalName: data.chemicalName,
-        category: data.category,
-        quantity: quantity.toFixed(3),
-        unit: data.unit,
-        container: data.container,
-        generationDate,
-        storageLocation: data.storageLocation,
-        batchId: data.batchId || null,
-        handlerId: actor.id,
-        remark: data.remark,
-        status: WasteStatus.GENERATED,
-      },
-      select: { id: true, wasteNo: true },
-    });
-    await tx.auditLog.create({
-      data: buildAuditData(
-        {
-          actor,
-          module: "Waste",
-          action: "废液登记",
-          targetType: "WasteRecord",
-          targetId: waste.id,
-          detail: {
-            wasteNo: waste.wasteNo,
-            chemicalName: data.chemicalName,
-            quantity: quantity.toFixed(3),
-            unit: data.unit,
-          },
-        },
-        ip,
-      ),
-    });
-  });
 
   revalidatePath("/waste");
+  revalidatePath("/waste/new");
   revalidatePath("/dashboard");
-  redirect("/waste?message=created");
+  redirect(`/waste/${waste.id}?message=created`);
 }
 
 export async function advanceWasteAction(formData: FormData): Promise<void> {
   const actor = await requirePermission(PERMISSIONS.WASTE_MANAGE);
-  const parsed = handleSchema.safeParse(Object.fromEntries(formData));
+  const parsed = advanceSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) {
     redirect("/waste?error=请求参数无效");
   }
+  const data = parsed.data;
 
-  const waste = await prisma.wasteRecord.findUnique({
-    where: { id: parsed.data.wasteId },
-    select: {
-      id: true,
-      wasteNo: true,
-      status: true,
-      storageLocation: true,
-    },
-  });
-  if (!waste) {
-    redirect("/waste?error=废液记录不存在");
+  const handoverDate = parseDateText(data.handoverDate);
+  const disposalDate = parseDateText(data.disposalDate);
+  if (data.handoverDate && !handoverDate) {
+    redirect(`/waste/${data.wasteId}?error=移交日期格式无效`);
+  }
+  if (data.disposalDate && !disposalDate) {
+    redirect(`/waste/${data.wasteId}?error=处置日期格式无效`);
   }
 
-  const nextByCurrent: Partial<Record<WasteStatus, WasteStatus>> = {
-    [WasteStatus.GENERATED]: WasteStatus.TEMP_STORED,
-    [WasteStatus.TEMP_STORED]: WasteStatus.HANDED_OVER,
-    [WasteStatus.HANDED_OVER]: WasteStatus.DISPOSED,
-  };
-  const nextStatus = nextByCurrent[waste.status];
-  if (!nextStatus) {
-    redirect("/waste?error=当前废液记录已处置完成");
+  try {
+    await advanceWaste({
+      actor,
+      wasteId: data.wasteId,
+      storageLocation: data.storageLocation,
+      handoverDate,
+      disposalCompany: data.disposalCompany,
+      receiver: data.receiver,
+      disposalMethod: data.disposalMethod,
+      disposalDate,
+      ip: await getAuditIp(),
+    });
+  } catch (error) {
+    redirect(
+      `/waste/${data.wasteId}?error=${encodeURIComponent(errorMessage(error))}`,
+    );
   }
-
-  const storageLocation =
-    typeof formData.get("storageLocation") === "string"
-      ? String(formData.get("storageLocation")).trim() || waste.storageLocation
-      : waste.storageLocation;
-  const disposalCompany =
-    typeof formData.get("disposalCompany") === "string"
-      ? String(formData.get("disposalCompany")).trim() || null
-      : null;
-  const disposalMethod =
-    typeof formData.get("disposalMethod") === "string"
-      ? String(formData.get("disposalMethod")).trim() || null
-      : null;
-
-  const now = new Date();
-  const ip = await getAuditIp();
-
-  await prisma.$transaction(async (tx) => {
-    await tx.wasteRecord.update({
-      where: { id: waste.id },
-      data: {
-        status: nextStatus,
-        handlerId: actor.id,
-        ...(nextStatus === WasteStatus.TEMP_STORED
-          ? { storageLocation }
-          : {}),
-        ...(nextStatus === WasteStatus.HANDED_OVER
-          ? { handoverDate: now, disposalCompany }
-          : {}),
-        ...(nextStatus === WasteStatus.DISPOSED
-          ? { disposedAt: now, disposalMethod }
-          : {}),
-      },
-    });
-    await tx.auditLog.create({
-      data: buildAuditData(
-        {
-          actor,
-          module: "Waste",
-          action:
-            nextStatus === WasteStatus.TEMP_STORED
-              ? "废液暂存"
-              : nextStatus === WasteStatus.HANDED_OVER
-                ? "废液移交"
-                : "废液处置",
-          targetType: "WasteRecord",
-          targetId: waste.id,
-          detail: {
-            wasteNo: waste.wasteNo,
-            previousStatus: waste.status,
-            nextStatus,
-          },
-        },
-        ip,
-      ),
-    });
-  });
 
   revalidatePath("/waste");
+  revalidatePath(`/waste/${data.wasteId}`);
+  revalidatePath("/warnings");
+  revalidatePath("/batches");
+  revalidatePath("/requisitions");
   revalidatePath("/dashboard");
-  redirect("/waste?message=advanced");
+  redirect(`/waste/${data.wasteId}?message=advanced`);
+}
+
+export async function createBatchScrapWasteAction(
+  formData: FormData,
+): Promise<void> {
+  const actor = await requirePermission(PERMISSIONS.WASTE_MANAGE);
+  const parsed = scrapSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) {
+    redirect("/warnings?error=请求参数无效");
+  }
+
+  let waste;
+  try {
+    waste = await createScrapWasteForBatch({
+      actor,
+      batchId: parsed.data.batchId,
+      ip: await getAuditIp(),
+    });
+  } catch (error) {
+    redirect(`/warnings?error=${encodeURIComponent(errorMessage(error))}`);
+  }
+
+  revalidatePath("/waste");
+  revalidatePath(`/waste/${waste.id}`);
+  revalidatePath("/warnings");
+  revalidatePath("/batches");
+  revalidatePath("/dashboard");
+  redirect(`/waste/${waste.id}?message=scrap-created`);
 }

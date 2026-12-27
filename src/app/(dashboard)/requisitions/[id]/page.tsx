@@ -8,6 +8,7 @@ import {
   FilePenLine,
   History,
   PackageCheck,
+  Recycle,
   Undo2,
 } from "lucide-react";
 
@@ -41,6 +42,7 @@ import {
   BATCH_STATUS_LABELS,
   REQUISITION_STATUS_LABELS,
   WARNING_LEVEL_LABELS,
+  WASTE_STATUS_LABELS,
 } from "@/lib/status-labels";
 import { cn } from "@/lib/utils";
 
@@ -490,6 +492,52 @@ export default async function RequisitionDetailPage({
           </CardContent>
         </Card>
       </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Recycle className="size-4" />
+            关联废液记录
+          </CardTitle>
+          <CardDescription>
+            共 {requisition.wasteRecords.length} 条关联废液记录，形成“领用—使用—废液—处置”追溯。
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {requisition.wasteRecords.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              暂无关联废液记录。
+            </p>
+          ) : (
+            <div className="grid gap-3 md:grid-cols-2">
+              {requisition.wasteRecords.map((waste) => (
+                <Link
+                  key={waste.id}
+                  href={`/waste/${waste.id}`}
+                  className="rounded-lg border p-3 transition-colors hover:bg-muted/40"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-xs text-muted-foreground">
+                      {waste.wasteNo}
+                    </span>
+                    <Badge variant="outline">
+                      {WASTE_STATUS_LABELS[waste.status]}
+                    </Badge>
+                    <Badge variant="secondary">{waste.category}</Badge>
+                  </div>
+                  <p className="mt-1 text-sm font-medium">
+                    {waste.chemicalName}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {waste.quantity} {waste.unit} · 登记于{" "}
+                    {format(waste.createdAt, "yyyy-MM-dd HH:mm")}
+                  </p>
+                </Link>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       <Card id="timeline">
         <CardHeader>

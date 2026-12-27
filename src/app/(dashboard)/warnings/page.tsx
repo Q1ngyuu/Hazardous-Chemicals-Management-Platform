@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { format } from "date-fns";
 import {
   RefreshCw,
@@ -10,6 +11,7 @@ import {
   handleAlertAction,
   syncWarningsAction,
 } from "@/actions/alerts";
+import { createBatchScrapWasteAction } from "@/actions/waste";
 import { ActionToast } from "@/components/shared/action-toast";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -127,6 +129,7 @@ export default async function WarningsPage({
       note: true,
       batch: {
         select: {
+          id: true,
           batchNo: true,
           storageLocation: true,
           availableQuantity: true,
@@ -134,6 +137,10 @@ export default async function WarningsPage({
           expiryDate: true,
           status: true,
           chemical: { select: { name: true } },
+          wasteRecords: {
+            orderBy: { createdAt: "desc" },
+            select: { id: true, wasteNo: true, status: true },
+          },
         },
       },
       handler: { select: { name: true } },
@@ -291,6 +298,9 @@ export default async function WarningsPage({
                   canManage &&
                   !isL3 &&
                   alert.status !== AlertStatus.RESOLVED;
+                const activeWaste = alert.batch.wasteRecords.find(
+                  (waste) => waste.status !== "DISPOSED",
+                );
 
                 return (
                   <div
@@ -415,12 +425,43 @@ export default async function WarningsPage({
                       </form>
                     ) : null}
 
-                    {isL3 &&
-                    alert.status !== AlertStatus.RESOLVED &&
-                    !canResolve &&
-                    alert.status !== AlertStatus.OPEN ? (
+                    {isL3 && canManage ? (
+                      <div className="mt-4 rounded-md border border-destructive/20 bg-destructive/5 px-3 py-3 text-sm">
+                        {alert.batch.status === "DISPOSED" ? (
+                          <span className="text-muted-foreground">
+                            该过期批次已完成报废处置。
+                          </span>
+                        ) : activeWaste ? (
+                          <Link
+                            href={`/waste/${activeWaste.id}`}
+                            className="font-medium text-primary hover:underline"
+                          >
+                            继续处置废液记录 {activeWaste.wasteNo}
+                          </Link>
+                        ) : (
+                          <form
+                            action={createBatchScrapWasteAction}
+                            className="flex flex-wrap items-center justify-between gap-3"
+                          >
+                            <input
+                              type="hidden"
+                              name="batchId"
+                              value={alert.batch.id}
+                            />
+                            <span className="text-muted-foreground">
+                              创建一条“废弃试剂”报废记录，完成处置后将自动报废该批次并关闭预警。
+                            </span>
+                            <Button type="submit" size="sm" variant="destructive">
+                              报废处置
+                            </Button>
+                          </form>
+                        )}
+                      </div>
+                    ) : null}
+
+                    {isL3 && alert.status !== AlertStatus.RESOLVED ? (
                       <p className="mt-3 text-xs text-muted-foreground">
-                        L3 过期锁定预警需等待过期批次处置流程关闭。
+                        L3 过期锁定预警不能直接解决，需通过“报废处置”创建或继续处置记录，处置完成后自动关闭。
                       </p>
                     ) : null}
                   </div>

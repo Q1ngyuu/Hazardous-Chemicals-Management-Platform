@@ -434,7 +434,12 @@ export default async function BatchDetailPage({
                     batch.wasteRecords.map((waste) => (
                       <TableRow key={waste.id}>
                         <TableCell className="font-mono text-xs">
-                          {waste.wasteNo}
+                          <Link
+                            href={`/waste/${waste.id}`}
+                            className="hover:underline"
+                          >
+                            {waste.wasteNo}
+                          </Link>
                         </TableCell>
                         <TableCell>{waste.chemicalName}</TableCell>
                         <TableCell>

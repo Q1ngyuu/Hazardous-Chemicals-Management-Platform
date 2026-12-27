@@ -1,13 +1,11 @@
 import type { Metadata } from "next";
-import { format } from "date-fns";
-import { Recycle } from "lucide-react";
+import Link from "next/link";
+import { endOfDay, format, isValid, parseISO, startOfDay } from "date-fns";
+import { Plus, Recycle } from "lucide-react";
 
-import {
-  advanceWasteAction,
-  createWasteAction,
-} from "@/actions/waste";
+import { ActionToast } from "@/components/shared/action-toast";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -25,8 +23,11 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Textarea } from "@/components/ui/textarea";
-import { WasteStatus } from "@/generated/prisma/client";
+import {
+  Role,
+  WasteStatus,
+  type Prisma,
+} from "@/generated/prisma/client";
 import { requirePermission } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import {
@@ -34,7 +35,7 @@ import {
   PERMISSIONS,
 } from "@/lib/rbac";
 import { WASTE_STATUS_LABELS } from "@/lib/status-labels";
-import { cn } from "@/lib/utils";
+import { WASTE_CATEGORIES } from "@/lib/waste-labels";
 
 export const metadata: Metadata = {
   title: "废液回收 | 实验室危险化学品管理平台",
@@ -56,19 +57,74 @@ function getFlash(
   return null;
 }
 
+function parseDateFilter(value?: string): Date | null {
+  if (!value) {
+    return null;
+  }
+  const date = parseISO(value);
+  return isValid(date) ? date : null;
+}
+
 export default async function WastePage({
   searchParams,
 }: {
-  searchParams: Promise<{ message?: string; error?: string }>;
+  searchParams: Promise<{
+    message?: string;
+    error?: string;
+    status?: string;
+    category?: string;
+    from?: string;
+    to?: string;
+  }>;
 }) {
   const user = await requirePermission(PERMISSIONS.WASTE_READ);
   const params = await searchParams;
   const flash = getFlash(params.message, params.error);
   const canCreate = await hasPermission(user, PERMISSIONS.WASTE_CREATE);
-  const canManage = await hasPermission(user, PERMISSIONS.WASTE_MANAGE);
+  const canViewAll =
+    user.role === Role.TEACHER ||
+    user.role === Role.SAFETY_OFFICER ||
+    user.role === Role.ADMIN;
 
-  const [wasteRecords, batches] = await Promise.all([
+  const selectedStatus =
+    params.status &&
+    Object.values(WasteStatus).includes(params.status as WasteStatus)
+      ? (params.status as WasteStatus)
+      : null;
+  const selectedCategory = params.category?.trim() || "";
+  const fromDate = parseDateFilter(params.from);
+  const toDate = parseDateFilter(params.to);
+
+  const visibilityWhere: Prisma.WasteRecordWhereInput = canViewAll
+    ? {}
+    : {
+        OR: [
+          { createdById: user.id },
+          { requisition: { applicantId: user.id } },
+        ],
+      };
+  const and: Prisma.WasteRecordWhereInput[] = [];
+  if (selectedStatus) {
+    and.push({ status: selectedStatus });
+  }
+  if (selectedCategory) {
+    and.push({ category: selectedCategory });
+  }
+  if (fromDate || toDate) {
+    and.push({
+      generationDate: {
+        ...(fromDate ? { gte: startOfDay(fromDate) } : {}),
+        ...(toDate ? { lte: endOfDay(toDate) } : {}),
+      },
+    });
+  }
+  const where: Prisma.WasteRecordWhereInput = {
+    AND: [visibilityWhere, ...and],
+  };
+
+  const [wasteRecords, categoryRows] = await Promise.all([
     prisma.wasteRecord.findMany({
+      where,
       orderBy: { createdAt: "desc" },
       select: {
         id: true,
@@ -77,120 +133,129 @@ export default async function WastePage({
         category: true,
         quantity: true,
         unit: true,
-        container: true,
         generationDate: true,
         storageLocation: true,
         status: true,
-        handoverDate: true,
-        disposalCompany: true,
-        disposalMethod: true,
-        disposedAt: true,
-        handler: { select: { name: true } },
+        creator: { select: { name: true } },
+        batch: { select: { id: true, batchNo: true } },
+        requisition: { select: { id: true, requisitionNo: true } },
       },
     }),
-    canCreate
-      ? prisma.batch.findMany({
-          orderBy: { batchNo: "asc" },
-          select: {
-            id: true,
-            batchNo: true,
-            chemical: { select: { name: true } },
-          },
-        })
-      : Promise.resolve([]),
+    prisma.wasteRecord.findMany({
+      where: visibilityWhere,
+      distinct: ["category"],
+      orderBy: { category: "asc" },
+      select: { category: true },
+    }),
   ]);
 
-  const today = format(new Date(), "yyyy-MM-dd");
+  const categoryOptions = Array.from(
+    new Set([
+      ...WASTE_CATEGORIES,
+      ...categoryRows.map((row) => row.category),
+      ...(selectedCategory ? [selectedCategory] : []),
+    ]),
+  );
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">废液回收</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          记录废液产生、暂存、移交与处置全过程，形成可追溯的废液闭环。
-        </p>
+      {flash ? (
+        <ActionToast
+          key={`${flash.tone}-${flash.text}`}
+          tone={flash.tone}
+          message={flash.text}
+        />
+      ) : null}
+
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">废液回收</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            记录废液产生、暂存、移交与处置全过程；安全员/管理员推进状态，创建者、教师及相关申请人可查看。
+          </p>
+        </div>
+        {canCreate ? (
+          <Link
+            href="/waste/new"
+            className={buttonVariants({ variant: "default" })}
+          >
+            <Plus className="size-4" />
+            登记废液
+          </Link>
+        ) : null}
       </div>
 
-      {flash ? (
-        <div
-          role="alert"
-          className={cn(
-            "rounded-lg border px-4 py-3 text-sm",
-            flash.tone === "success"
-              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
-              : "border-destructive/30 bg-destructive/10 text-destructive",
-          )}
-        >
-          {flash.text}
-        </div>
-      ) : null}
-
-      {canCreate ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>废液登记</CardTitle>
-            <CardDescription>
-              登记后状态为“已产生”，由安全员或管理员依次推进暂存、移交与处置。
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form action={createWasteAction} className="space-y-4">
-              <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-                <div className="space-y-1.5">
-                  <Label htmlFor="waste-name">废液名称</Label>
-                  <Input id="waste-name" name="chemicalName" required />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="waste-category">废液类别</Label>
-                  <Input id="waste-category" name="category" placeholder="如：含卤有机废液" required />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="waste-quantity">数量</Label>
-                  <Input id="waste-quantity" name="quantity" type="number" min="0.001" step="0.001" required />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="waste-unit">单位</Label>
-                  <Input id="waste-unit" name="unit" placeholder="L / kg" required />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="waste-date">产生日期</Label>
-                  <Input id="waste-date" name="generationDate" type="date" defaultValue={today} required />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="waste-container">容器</Label>
-                  <Input id="waste-container" name="container" />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="waste-location">暂存位置</Label>
-                  <Input id="waste-location" name="storageLocation" />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="waste-batch">关联批次（可选）</Label>
-                  <select
-                    id="waste-batch"
-                    name="batchId"
-                    className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm"
-                  >
-                    <option value="">不关联批次</option>
-                    {batches.map((batch) => (
-                      <option key={batch.id} value={batch.id}>
-                        {batch.chemical.name} / {batch.batchNo}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="waste-remark">备注</Label>
-                <Textarea id="waste-remark" name="remark" rows={2} />
-              </div>
-              <div className="flex justify-end">
-                <Button type="submit">登记废液</Button>
-              </div>
-            </form>
-          </CardContent>
-        </Card>
-      ) : null}
+      <Card>
+        <CardHeader>
+          <CardTitle>筛选</CardTitle>
+          <CardDescription>
+            按状态、类别与产生日期筛选；学生查看本人创建或关联本人申请的记录。
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form method="get" className="grid gap-4 md:grid-cols-5">
+            <div className="space-y-1.5">
+              <Label htmlFor="waste-filter-status">状态</Label>
+              <select
+                id="waste-filter-status"
+                name="status"
+                defaultValue={selectedStatus ?? ""}
+                className="h-9 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm"
+              >
+                <option value="">全部状态</option>
+                {Object.values(WasteStatus).map((status) => (
+                  <option key={status} value={status}>
+                    {WASTE_STATUS_LABELS[status]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="waste-filter-category">类别</Label>
+              <select
+                id="waste-filter-category"
+                name="category"
+                defaultValue={selectedCategory}
+                className="h-9 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm"
+              >
+                <option value="">全部类别</option>
+                {categoryOptions.map((category) => (
+                  <option key={category} value={category}>
+                    {category}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="waste-filter-from">产生日期从</Label>
+              <Input
+                id="waste-filter-from"
+                name="from"
+                type="date"
+                defaultValue={params.from ?? ""}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="waste-filter-to">产生日期到</Label>
+              <Input
+                id="waste-filter-to"
+                name="to"
+                type="date"
+                defaultValue={params.to ?? ""}
+              />
+            </div>
+            <div className="flex items-end gap-2">
+              <Button type="submit">筛选</Button>
+              <Link
+                href="/waste"
+                className={buttonVariants({ variant: "outline" })}
+              >
+                重置
+              </Link>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
@@ -206,23 +271,24 @@ export default async function WastePage({
               <TableHeader>
                 <TableRow>
                   <TableHead>废液编号</TableHead>
-                  <TableHead>名称 / 类别</TableHead>
-                  <TableHead>数量</TableHead>
-                  <TableHead>容器 / 位置</TableHead>
+                  <TableHead>化学品 / 类别</TableHead>
+                  <TableHead>数量 / 单位</TableHead>
+                  <TableHead>产生日期</TableHead>
+                  <TableHead>暂存位置</TableHead>
                   <TableHead>状态</TableHead>
-                  <TableHead>移交 / 处置信息</TableHead>
-                  <TableHead>处理人</TableHead>
-                  {canManage ? <TableHead>下一步</TableHead> : null}
+                  <TableHead>关联批次 / 申请</TableHead>
+                  <TableHead>创建者</TableHead>
+                  <TableHead>操作</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {wasteRecords.length === 0 ? (
                   <TableRow>
                     <TableCell
-                      colSpan={canManage ? 8 : 7}
+                      colSpan={9}
                       className="py-8 text-center text-muted-foreground"
                     >
-                      暂无废液记录
+                      暂无可查看的废液记录
                     </TableCell>
                   </TableRow>
                 ) : (
@@ -230,12 +296,11 @@ export default async function WastePage({
                     <TableRow key={waste.id}>
                       <TableCell className="font-mono text-xs">
                         {waste.wasteNo}
-                        <div className="text-muted-foreground">
-                          {format(waste.generationDate, "yyyy-MM-dd")}
-                        </div>
                       </TableCell>
                       <TableCell>
-                        <div className="font-medium">{waste.chemicalName}</div>
+                        <div className="font-medium">
+                          {waste.chemicalName}
+                        </div>
                         <div className="text-xs text-muted-foreground">
                           {waste.category}
                         </div>
@@ -244,83 +309,45 @@ export default async function WastePage({
                         {waste.quantity.toFixed(3)} {waste.unit}
                       </TableCell>
                       <TableCell>
-                        <div>{waste.container ?? "-"}</div>
-                        <div className="text-xs text-muted-foreground">
-                          {waste.storageLocation ?? "-"}
-                        </div>
+                        {format(waste.generationDate, "yyyy-MM-dd")}
                       </TableCell>
+                      <TableCell>{waste.storageLocation ?? "-"}</TableCell>
                       <TableCell>
                         <Badge variant="outline">
                           {WASTE_STATUS_LABELS[waste.status]}
                         </Badge>
                       </TableCell>
-                      <TableCell className="max-w-56 text-xs text-muted-foreground">
-                        {waste.handoverDate
-                          ? `移交：${format(waste.handoverDate, "yyyy-MM-dd")} ${waste.disposalCompany ?? ""}`
-                          : ""}
-                        {waste.disposedAt
-                          ? `处置：${format(waste.disposedAt, "yyyy-MM-dd")} ${waste.disposalMethod ?? ""}`
-                          : ""}
-                        {!waste.handoverDate && !waste.disposedAt ? "-" : ""}
+                      <TableCell className="text-xs">
+                        {waste.batch ? (
+                          <Link
+                            href={`/batches/${waste.batch.id}`}
+                            className="block hover:underline"
+                          >
+                            批次 {waste.batch.batchNo}
+                          </Link>
+                        ) : null}
+                        {waste.requisition ? (
+                          <Link
+                            href={`/requisitions/${waste.requisition.id}`}
+                            className="block hover:underline"
+                          >
+                            申请 {waste.requisition.requisitionNo}
+                          </Link>
+                        ) : null}
+                        {!waste.batch && !waste.requisition ? "-" : null}
                       </TableCell>
-                      <TableCell>{waste.handler?.name ?? "-"}</TableCell>
-                      {canManage ? (
-                        <TableCell>
-                          {waste.status === WasteStatus.GENERATED ? (
-                            <form
-                              action={advanceWasteAction}
-                              className="flex flex-wrap items-center gap-2"
-                            >
-                              <input type="hidden" name="wasteId" value={waste.id} />
-                              <Input
-                                name="storageLocation"
-                                placeholder="暂存位置"
-                                className="h-7 w-28"
-                              />
-                              <Button type="submit" size="sm" variant="outline">
-                                标记暂存
-                              </Button>
-                            </form>
-                          ) : null}
-                          {waste.status === WasteStatus.TEMP_STORED ? (
-                            <form
-                              action={advanceWasteAction}
-                              className="flex flex-wrap items-center gap-2"
-                            >
-                              <input type="hidden" name="wasteId" value={waste.id} />
-                              <Input
-                                name="disposalCompany"
-                                placeholder="处置单位"
-                                className="h-7 w-28"
-                              />
-                              <Button type="submit" size="sm" variant="outline">
-                                移交处置
-                              </Button>
-                            </form>
-                          ) : null}
-                          {waste.status === WasteStatus.HANDED_OVER ? (
-                            <form
-                              action={advanceWasteAction}
-                              className="flex flex-wrap items-center gap-2"
-                            >
-                              <input type="hidden" name="wasteId" value={waste.id} />
-                              <Input
-                                name="disposalMethod"
-                                placeholder="处置方式"
-                                className="h-7 w-28"
-                              />
-                              <Button type="submit" size="sm">
-                                确认处置
-                              </Button>
-                            </form>
-                          ) : null}
-                          {waste.status === WasteStatus.DISPOSED ? (
-                            <span className="text-xs text-muted-foreground">
-                              已完成
-                            </span>
-                          ) : null}
-                        </TableCell>
-                      ) : null}
+                      <TableCell>{waste.creator?.name ?? "-"}</TableCell>
+                      <TableCell>
+                        <Link
+                          href={`/waste/${waste.id}`}
+                          className={buttonVariants({
+                            variant: "outline",
+                            size: "sm",
+                          })}
+                        >
+                          查看 / 处理
+                        </Link>
+                      </TableCell>
                     </TableRow>
                   ))
                 )}
