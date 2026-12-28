@@ -330,12 +330,17 @@ export async function getRequisitionCreateOptions(
 export async function listRequisitionsForViewer(input: {
   actor: RequisitionViewer;
   q: string;
-  status: RequisitionStatus | null;
+  status: RequisitionStatus | "PENDING" | null;
+  mine?: boolean;
   page: number;
   pageSize: number;
 }): Promise<RequisitionListResult> {
   const chains = await approvalChains();
   const and: Prisma.RequisitionWhereInput[] = [];
+
+  if (input.mine) {
+    and.push({ applicantId: input.actor.id });
+  }
 
   if (input.actor.role === Role.STUDENT) {
     and.push({ applicantId: input.actor.id });
@@ -354,7 +359,17 @@ export async function listRequisitionsForViewer(input: {
     and.push({ OR: visibility });
   }
 
-  if (input.status) {
+  if (input.status === "PENDING") {
+    and.push({
+      status: {
+        in: [
+          RequisitionStatus.PENDING_TEACHER,
+          RequisitionStatus.PENDING_SAFETY,
+          RequisitionStatus.PENDING_ADMIN,
+        ],
+      },
+    });
+  } else if (input.status) {
     and.push({ status: input.status });
   }
   if (input.q) {

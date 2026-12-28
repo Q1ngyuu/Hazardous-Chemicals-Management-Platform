@@ -78,12 +78,13 @@ function statusVariant(status: RequisitionStatus) {
 }
 
 function buildHref(
-  filters: { q: string; status: string },
+  filters: { q: string; status: string; mine: boolean },
   page: number,
 ): string {
   const query = new URLSearchParams();
   if (filters.q) query.set("q", filters.q);
   if (filters.status) query.set("status", filters.status);
+  if (filters.mine) query.set("mine", "1");
   if (page > 1) query.set("page", String(page));
   const suffix = query.toString();
   return suffix ? `/requisitions?${suffix}` : "/requisitions";
@@ -95,6 +96,7 @@ export default async function RequisitionsPage({
   searchParams: Promise<{
     q?: string;
     status?: string;
+    mine?: string;
     page?: string;
     message?: string;
     error?: string;
@@ -103,24 +105,28 @@ export default async function RequisitionsPage({
   const user = await requirePermission(PERMISSIONS.REQUISITION_READ);
   const params = await searchParams;
   const q = params.q?.trim() ?? "";
-  const status =
-    params.status &&
-    Object.values(RequisitionStatus).includes(
-      params.status as RequisitionStatus,
-    )
-      ? (params.status as RequisitionStatus)
-      : null;
+  const mine = params.mine === "1";
+  const status: RequisitionStatus | "PENDING" | null =
+    params.status === "PENDING"
+      ? "PENDING"
+      : params.status &&
+          Object.values(RequisitionStatus).includes(
+            params.status as RequisitionStatus,
+          )
+        ? (params.status as RequisitionStatus)
+        : null;
   const requestedPage = Number(params.page ?? "1");
   const page =
     Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
   const flash = getFlash(params.message, params.error);
   const canCreate = await hasPermission(user, PERMISSIONS.REQUISITION_CREATE);
-  const filters = { q, status: status ?? "" };
+  const filters = { q, status: status ?? "", mine };
 
   const result = await listRequisitionsForViewer({
     actor: user,
     q,
     status,
+    mine,
     page,
     pageSize: PAGE_SIZE,
   });
@@ -185,12 +191,23 @@ export default async function RequisitionsPage({
               className="h-8 w-40 rounded-lg border border-input bg-transparent px-2.5 text-sm"
             >
               <option value="">全部状态</option>
+              <option value="PENDING">待审批（全部）</option>
               {Object.values(RequisitionStatus).map((item) => (
                 <option key={item} value={item}>
                   {REQUISITION_STATUS_LABELS[item]}
                 </option>
               ))}
             </select>
+            <label className="flex h-8 items-center gap-1.5 rounded-lg border border-input px-2.5 text-sm text-muted-foreground">
+              <input
+                type="checkbox"
+                name="mine"
+                value="1"
+                defaultChecked={mine}
+                className="size-3.5"
+              />
+              仅看我提交的
+            </label>
             <button
               type="submit"
               className={cn(buttonVariants({ size: "sm" }))}

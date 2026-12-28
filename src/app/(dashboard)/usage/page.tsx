@@ -70,7 +70,11 @@ export default async function UsagePage({
   const user = await requirePermission(PERMISSIONS.USAGE_READ);
   const params = await searchParams;
   const flash = getFlash(params.message, params.error);
-  const canOperateAll =
+  const canViewAll =
+    user.role === Role.TEACHER ||
+    user.role === Role.SAFETY_OFFICER ||
+    user.role === Role.ADMIN;
+  const canOperateOthers =
     user.role === Role.ADMIN || user.role === Role.SAFETY_OFFICER;
   const chemical = params.chemical?.trim() || "";
   const fromDate = parseDateFilter(params.from);
@@ -78,7 +82,7 @@ export default async function UsagePage({
 
   const issuedWhere: Prisma.RequisitionWhereInput = {
     status: RequisitionStatus.ISSUED,
-    ...(canOperateAll ? {} : { applicantId: user.id }),
+    ...(canViewAll ? {} : { applicantId: user.id }),
   };
   const issuedAnd: Prisma.RequisitionWhereInput[] = [];
   if (chemical) {
@@ -101,7 +105,7 @@ export default async function UsagePage({
     issuedWhere.AND = issuedAnd;
   }
 
-  const usageWhere: Prisma.UsageRecordWhereInput = canOperateAll
+  const usageWhere: Prisma.UsageRecordWhereInput = canViewAll
     ? {}
     : { requisition: { applicantId: user.id } };
   const usageAnd: Prisma.UsageRecordWhereInput[] = [];
@@ -183,9 +187,11 @@ export default async function UsagePage({
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">使用登记</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          {canOperateAll
+          {canOperateOthers
             ? "查看全部待登记使用的已领用申请与已登记记录；可进入申请详情代申请人登记使用。"
-            : "查看本人待登记使用的已领用申请与已登记记录；进入申请详情完成使用登记。"}
+            : canViewAll
+              ? "查看全部学生的待登记使用申请与已登记记录；使用登记由申请人或安全员/管理员在申请详情中完成。"
+              : "查看本人待登记使用的已领用申请与已登记记录；进入申请详情完成使用登记。"}
         </p>
       </div>
 
@@ -300,7 +306,7 @@ export default async function UsagePage({
                           href={`/requisitions/${requisition.id}`}
                           className={buttonVariants({ size: "sm" })}
                         >
-                          去登记
+                          {user.role === Role.TEACHER ? "查看" : "去登记"}
                         </Link>
                       </TableCell>
                     </TableRow>

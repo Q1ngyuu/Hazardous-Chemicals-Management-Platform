@@ -80,11 +80,13 @@ export default async function WastePage({
   const canCreate = await hasPermission(user, PERMISSIONS.WASTE_CREATE);
   const canViewAll = canViewAllWaste(user);
 
-  const selectedStatus =
-    params.status &&
-    Object.values(WasteStatus).includes(params.status as WasteStatus)
-      ? (params.status as WasteStatus)
-      : null;
+  const selectedStatus: WasteStatus | "PENDING" | null =
+    params.status === "PENDING"
+      ? "PENDING"
+      : params.status &&
+          Object.values(WasteStatus).includes(params.status as WasteStatus)
+        ? (params.status as WasteStatus)
+        : null;
   const selectedCategory = params.category?.trim() || "";
   const fromDate = parseDateFilter(params.from);
   const toDate = parseDateFilter(params.to);
@@ -98,7 +100,17 @@ export default async function WastePage({
         ],
       };
   const and: Prisma.WasteRecordWhereInput[] = [];
-  if (selectedStatus) {
+  if (selectedStatus === "PENDING") {
+    and.push({
+      status: {
+        in: [
+          WasteStatus.GENERATED,
+          WasteStatus.TEMP_STORED,
+          WasteStatus.HANDED_OVER,
+        ],
+      },
+    });
+  } else if (selectedStatus) {
     and.push({ status: selectedStatus });
   }
   if (selectedCategory) {
@@ -197,6 +209,7 @@ export default async function WastePage({
                 className="h-9 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm"
               >
                 <option value="">全部状态</option>
+                <option value="PENDING">待处置（全部）</option>
                 {Object.values(WasteStatus).map((status) => (
                   <option key={status} value={status}>
                     {WASTE_STATUS_LABELS[status]}
