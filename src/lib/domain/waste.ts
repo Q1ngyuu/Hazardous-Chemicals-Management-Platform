@@ -1,29 +1,24 @@
 import { WasteStatus } from "@/generated/prisma/client";
+import {
+  assertTransition,
+  canTransition,
+  STATE_TRANSITIONS,
+} from "@/lib/domain/state-machine";
 
-export const WASTE_TRANSITIONS: Record<
-  WasteStatus,
-  readonly WasteStatus[]
-> = {
-  [WasteStatus.GENERATED]: [WasteStatus.TEMP_STORED],
-  [WasteStatus.TEMP_STORED]: [WasteStatus.HANDED_OVER],
-  [WasteStatus.HANDED_OVER]: [WasteStatus.DISPOSED],
-  [WasteStatus.DISPOSED]: [],
-};
+export const WASTE_TRANSITIONS = STATE_TRANSITIONS.waste;
 
 export function canTransitionWaste(
   from: WasteStatus,
   to: WasteStatus,
 ): boolean {
-  return WASTE_TRANSITIONS[from].includes(to);
+  return canTransition("waste", from, to);
 }
 
 export function assertWasteTransition(
   from: WasteStatus,
   to: WasteStatus,
 ): void {
-  if (!canTransitionWaste(from, to)) {
-    throw new Error(`不允许的废液状态流转：${from} → ${to}`);
-  }
+  assertTransition("waste", from, to);
 }
 
 export function getNextWasteStatus(

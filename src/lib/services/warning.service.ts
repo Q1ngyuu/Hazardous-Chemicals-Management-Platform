@@ -1,12 +1,29 @@
 import {
+  AlertStatus,
   BatchStatus,
+  Role,
   WarningLevel,
 } from "@/generated/prisma/client";
+import {
+  assertTransition,
+  canTransition,
+} from "@/lib/domain/state-machine";
 import {
   getRemainingDays,
   getWarningLevel,
 } from "@/lib/domain/warning";
 import { prisma } from "@/lib/prisma";
+import {
+  AUDIT_ACTIONS,
+  writeAudit,
+} from "@/lib/services/audit.service";
+import { BusinessError } from "@/lib/services/business-error";
+
+export type AlertActor = {
+  id: string;
+  name: string;
+  role: Role;
+};
 
 export type SyncWarningsResult = {
   scanned: number;
@@ -33,6 +50,88 @@ function alertMessage(
  * 扫描可用量大于 0 且仍在库（含已过期锁定）的批次，按当前日期计算预警级别。
  * 同一批次同级别只会有一条 Alert；已存在的记录保留原状态。
  */
+export async function handleAlert(input: {
+  actor: AlertActor;
+  alertId: string;
+  action: "ACK" | "RESOLVE";
+  note: string;
+  ip: string;
+}): Promise<AlertStatus> {
+  const alert = await prisma.alert.findUnique({
+    where: { id: input.alertId },
+    select: {
+      id: true,
+      status: true,
+      level: true,
+      batch: {
+        select: { batchNo: true, chemical: { select: { name: true } } },
+      },
+    },
+  });
+  if (!alert) {
+    throw new BusinessError("预警记录不存在");
+  }
+  const nextStatus =
+    input.action === "ACK"
+      ? AlertStatus.ACKNOWLEDGED
+      : AlertStatus.RESOLVED;
+  if (alert.status === AlertStatus.RESOLVED) {
+    throw new BusinessError("该预警已解决");
+  }
+  if (
+    input.action === "ACK" &&
+    !canTransition("alert", alert.status, nextStatus)
+  ) {
+    throw new BusinessError("该预警已确认，无需重复确认");
+  }
+  if (
+    input.action === "RESOLVE" &&
+    alert.level === WarningLevel.L3
+  ) {
+    throw new BusinessError(
+      "L3 过期批次需通过过期批次处置流程关闭，不能在预警页直接解决",
+    );
+  }
+  assertTransition("alert", alert.status, nextStatus);
+
+  await prisma.$transaction(async (tx) => {
+    const updated = await tx.alert.updateMany({
+      where: { id: alert.id, status: alert.status },
+      data: {
+        status: nextStatus,
+        handledBy: input.actor.id,
+        handledAt: new Date(),
+        note: input.note,
+      },
+    });
+    if (updated.count !== 1) {
+      throw new BusinessError("预警状态已变化，请刷新后重试");
+    }
+    await writeAudit(tx, {
+      userId: input.actor.id,
+      userName: input.actor.name,
+      role: input.actor.role,
+      module: "Warning",
+      action:
+        input.action === "ACK"
+          ? AUDIT_ACTIONS.ALERT_ACK
+          : AUDIT_ACTIONS.ALERT_RESOLVE,
+      targetType: "Alert",
+      targetId: alert.id,
+      detail: {
+        level: alert.level,
+        batchNo: alert.batch.batchNo,
+        chemical: alert.batch.chemical.name,
+        status: nextStatus,
+        note: input.note,
+      },
+      ip: input.ip,
+    });
+  });
+
+  return nextStatus;
+}
+
 export async function syncWarnings(): Promise<SyncWarningsResult> {
   const batches = await prisma.batch.findMany({
     where: {
@@ -43,6 +142,7 @@ export async function syncWarnings(): Promise<SyncWarningsResult> {
     },
     select: {
       id: true,
+      status: true,
       expiryDate: true,
       chemical: {
         select: {
@@ -98,6 +198,16 @@ export async function syncWarnings(): Promise<SyncWarningsResult> {
 
     let locked = 0;
     if (l3BatchIds.length > 0) {
+      const lockSet = new Set(l3BatchIds);
+      for (const batch of batches) {
+        if (lockSet.has(batch.id) && batch.status !== BatchStatus.EXPIRED_LOCKED) {
+          assertTransition(
+            "batch",
+            batch.status,
+            BatchStatus.EXPIRED_LOCKED,
+          );
+        }
+      }
       const update = await tx.batch.updateMany({
         where: {
           id: { in: l3BatchIds },

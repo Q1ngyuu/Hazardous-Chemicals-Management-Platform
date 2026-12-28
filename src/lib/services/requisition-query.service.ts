@@ -1,12 +1,8 @@
 import {
-  endOfMonth,
-  startOfMonth,
-} from "date-fns";
-
-import {
   ApprovalAction,
   BatchStatus,
   HazardLevel,
+  InventoryTxType,
   RequisitionStatus,
   Role,
   WasteStatus,
@@ -23,11 +19,14 @@ import {
   HAZARD_LEVELS,
 } from "@/lib/hazard-labels";
 import { prisma } from "@/lib/prisma";
+import { canTransition } from "@/lib/domain/state-machine";
+import { AUDIT_ACTIONS } from "@/lib/services/audit.service";
+import { getMonthlyUsedByHazardLevel } from "@/lib/services/quota.service";
 import {
   canApproveStep,
-  hasPermission,
+  canConfirmIssue,
+  canRegisterUsage,
   parseApproverRoles,
-  PERMISSIONS,
 } from "@/lib/rbac";
 
 export type RequisitionViewer = {
@@ -172,6 +171,26 @@ export type RequisitionDetail = {
     status: WasteStatus;
     createdAt: Date;
   }>;
+  inventoryTransactions: Array<{
+    id: string;
+    type: InventoryTxType;
+    quantity: string;
+    balanceAfter: string;
+    refType: string | null;
+    refId: string | null;
+    remark: string | null;
+    createdAt: Date;
+  }>;
+  auditLogs: Array<{
+    id: string;
+    module: string;
+    action: string;
+    userName: string;
+    targetType: string | null;
+    targetId: string | null;
+    detail: Prisma.JsonValue | null;
+    createdAt: Date;
+  }>;
   canWithdraw: boolean;
   canIssue: boolean;
   canRegisterUsage: boolean;
@@ -205,7 +224,7 @@ export async function getRequisitionCreateOptions(
 ): Promise<RequisitionCreateOptions> {
   const now = new Date();
   const today = now;
-  const [chemicals, monthly, quotaRules] = await Promise.all([
+  const [chemicals, usedByHazard, quotaRules] = await Promise.all([
     prisma.chemical.findMany({
       where: { enabled: true },
       orderBy: { name: "asc" },
@@ -234,21 +253,9 @@ export async function getRequisitionCreateOptions(
         },
       },
     }),
-    prisma.requisition.findMany({
-      where: {
-        applicantId: actor.id,
-        createdAt: { gte: startOfMonth(now), lte: endOfMonth(now) },
-        status: {
-          notIn: [
-            RequisitionStatus.REJECTED,
-            RequisitionStatus.CANCELLED,
-          ],
-        },
-      },
-      select: {
-        quantity: true,
-        chemical: { select: { hazardLevel: true } },
-      },
+    getMonthlyUsedByHazardLevel(prisma, {
+      applicantId: actor.id,
+      now,
     }),
     prisma.quotaRule.findMany({
       where: { role: actor.role },
@@ -260,22 +267,13 @@ export async function getRequisitionCreateOptions(
     }),
   ]);
 
-  const usedByHazard = new Map<HazardLevel, number>();
-  for (const requisition of monthly) {
-    const level = requisition.chemical.hazardLevel;
-    usedByHazard.set(
-      level,
-      (usedByHazard.get(level) ?? 0) + Number(requisition.quantity),
-    );
-  }
-
   const quotaRuleMap = new Map(
     quotaRules.map((rule) => [rule.hazardLevel, rule]),
   );
   const quotas = {} as Record<HazardLevel, QuotaView>;
   for (const level of HAZARD_LEVELS) {
     const resolved = resolveQuota(level, quotaRuleMap.get(level));
-    const used = usedByHazard.get(level) ?? 0;
+    const used = usedByHazard[level];
     quotas[level] = {
       maxPerRequest: resolved.maxPerRequest.toFixed(3),
       maxPerMonth: resolved.maxPerMonth.toFixed(3),
@@ -594,6 +592,7 @@ export async function getRequisitionDetailForViewer(
       },
       usageRecord: {
         select: {
+          id: true,
           usedQuantity: true,
           returnedQuantity: true,
           usageDate: true,
@@ -642,6 +641,70 @@ export async function getRequisitionDetailForViewer(
   if (!canView) {
     return { canView: false };
   }
+
+  const wasteIds = requisition.wasteRecords.map((waste) => waste.id);
+  const [inventoryTransactions, auditLogs] = await Promise.all([
+    prisma.inventoryTransaction.findMany({
+      where: {
+        OR: [
+          { refType: "REQUISITION", refId: requisition.id },
+          ...(requisition.usageRecord
+            ? [
+                {
+                  refType: "USAGE",
+                  refId: requisition.usageRecord.id,
+                },
+              ]
+            : []),
+        ],
+      },
+      orderBy: { createdAt: "asc" },
+      select: {
+        id: true,
+        type: true,
+        quantity: true,
+        balanceAfter: true,
+        refType: true,
+        refId: true,
+        remark: true,
+        createdAt: true,
+      },
+    }),
+    prisma.auditLog.findMany({
+      where: {
+        OR: [
+          {
+            targetType: "Requisition",
+            targetId: requisition.id,
+          },
+          ...(wasteIds.length > 0
+            ? [
+                {
+                  targetType: "WasteRecord",
+                  targetId: { in: wasteIds },
+                },
+              ]
+            : []),
+          {
+            targetType: "Batch",
+            targetId: requisition.batch.id,
+            action: AUDIT_ACTIONS.BATCH_SCRAP,
+          },
+        ],
+      },
+      orderBy: { createdAt: "asc" },
+      select: {
+        id: true,
+        module: true,
+        action: true,
+        userName: true,
+        targetType: true,
+        targetId: true,
+        detail: true,
+        createdAt: true,
+      },
+    }),
+  ]);
 
   const totalSteps = chain.length;
   const isPending =
@@ -718,22 +781,37 @@ export async function getRequisitionDetailForViewer(
       status: waste.status,
       createdAt: waste.createdAt,
     })),
+    inventoryTransactions: inventoryTransactions.map((transaction) => ({
+      id: transaction.id,
+      type: transaction.type,
+      quantity: transaction.quantity.toFixed(3),
+      balanceAfter: transaction.balanceAfter.toFixed(3),
+      refType: transaction.refType,
+      refId: transaction.refId,
+      remark: transaction.remark,
+      createdAt: transaction.createdAt,
+    })),
+    auditLogs,
     canWithdraw:
       requisition.applicantId === actor.id &&
-      (requisition.status === RequisitionStatus.PENDING_TEACHER ||
-        requisition.status === RequisitionStatus.PENDING_SAFETY ||
-        requisition.status === RequisitionStatus.PENDING_ADMIN),
+      canTransition(
+        "requisition",
+        requisition.status,
+        RequisitionStatus.CANCELLED,
+      ),
     canIssue:
-      requisition.status === RequisitionStatus.APPROVED &&
-      (requisition.applicantId === actor.id ||
-        actor.role === Role.ADMIN ||
-        (actor.role === Role.SAFETY_OFFICER &&
-          (await hasPermission(actor, PERMISSIONS.APPROVAL_SAFETY)))),
+      canTransition(
+        "requisition",
+        requisition.status,
+        RequisitionStatus.ISSUED,
+      ) &&
+      (await canConfirmIssue(actor, requisition.applicantId)),
     canRegisterUsage:
-      requisition.status === RequisitionStatus.ISSUED &&
-      (requisition.applicantId === actor.id ||
-        actor.role === Role.ADMIN ||
-        actor.role === Role.SAFETY_OFFICER) &&
-      (await hasPermission(actor, PERMISSIONS.USAGE_CREATE)),
+      canTransition(
+        "requisition",
+        requisition.status,
+        RequisitionStatus.USED,
+      ) &&
+      (await canRegisterUsage(actor, requisition.applicantId)),
   };
 }

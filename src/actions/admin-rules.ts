@@ -4,12 +4,16 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
 import { HazardLevel, Role } from "@/generated/prisma/client";
-import { buildAuditData, getAuditIp } from "@/lib/audit";
+import { getAuditIp } from "@/lib/audit";
 import { requirePermission } from "@/lib/auth";
 import { HAZARD_LEVELS } from "@/lib/hazard-labels";
 import { prisma } from "@/lib/prisma";
 import { PERMISSIONS } from "@/lib/rbac";
 import { ROLE_LABELS } from "@/lib/role-labels";
+import {
+  AUDIT_ACTIONS,
+  writeAudit,
+} from "@/lib/services/audit.service";
 
 const ROLES = Object.values(Role);
 
@@ -83,22 +87,20 @@ export async function saveApprovalRulesAction(
       });
     }
 
-    await tx.auditLog.create({
-      data: buildAuditData(
-        {
-          actor: admin,
-          module: "Admin",
-          action: "更新审批链",
-          targetType: "ApprovalRule",
-          targetId: "all",
-          detail: {
-            rules: Object.fromEntries(
-              rules.map((rule) => [rule.hazardLevel, rule.roles]),
-            ),
-          },
-        },
-        ip,
-      ),
+    await writeAudit(tx, {
+      userId: admin.id,
+      userName: admin.name,
+      role: admin.role,
+      module: "Admin",
+      action: AUDIT_ACTIONS.APPROVAL_RULE_UPDATE,
+      targetType: "ApprovalRule",
+      targetId: "all",
+      detail: {
+        rules: Object.fromEntries(
+          rules.map((rule) => [rule.hazardLevel, rule.roles]),
+        ),
+      },
+      ip,
     });
   });
 
@@ -182,20 +184,18 @@ export async function saveQuotaRulesAction(
       }
     }
 
-    await tx.auditLog.create({
-      data: buildAuditData(
-        {
-          actor: admin,
-          module: "Admin",
-          action: "更新额度规则",
-          targetType: "QuotaRule",
-          targetId: "all",
-          detail: {
-            quotas: Object.fromEntries(quotaValues),
-          },
-        },
-        ip,
-      ),
+    await writeAudit(tx, {
+      userId: admin.id,
+      userName: admin.name,
+      role: admin.role,
+      module: "Admin",
+      action: AUDIT_ACTIONS.QUOTA_RULE_UPDATE,
+      targetType: "QuotaRule",
+      targetId: "all",
+      detail: {
+        quotas: Object.fromEntries(quotaValues),
+      },
+      ip,
     });
   });
 

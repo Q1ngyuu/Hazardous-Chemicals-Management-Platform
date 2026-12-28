@@ -11,13 +11,18 @@ import {
   WasteStatus,
   type Prisma,
 } from "@/generated/prisma/client";
-import { buildAuditData } from "@/lib/audit";
+import { assertTransition } from "@/lib/domain/state-machine";
 import {
   getRemainingDays,
   getWarningLevel,
+  isExpired,
   type ComputedWarningLevel,
 } from "@/lib/domain/warning";
 import { prisma } from "@/lib/prisma";
+import {
+  AUDIT_ACTIONS,
+  writeAudit,
+} from "@/lib/services/audit.service";
 import { BusinessError } from "@/lib/services/business-error";
 
 export type ServiceActor = {
@@ -162,7 +167,7 @@ function nextStatusAfterAdjust(
       ? BatchStatus.EXPIRED_LOCKED
       : BatchStatus.EXHAUSTED;
   }
-  if (getRemainingDays({ expiryDate }, new Date()) < 0) {
+  if (isExpired(expiryDate)) {
     return BatchStatus.EXPIRED_LOCKED;
   }
   if (
@@ -466,7 +471,7 @@ export async function inboundBatch(input: {
   if (input.productionDate && !isAfter(input.expiryDate, input.productionDate)) {
     throw new BusinessError("有效期必须晚于生产日期");
   }
-  if (getRemainingDays({ expiryDate: input.expiryDate }, new Date()) < 0) {
+  if (isExpired(input.expiryDate)) {
     throw new BusinessError("有效期不能早于今天");
   }
 
@@ -544,25 +549,23 @@ export async function inboundBatch(input: {
         });
       }
 
-      await tx.auditLog.create({
-        data: buildAuditData(
-          {
-            actor: input.actor,
-            module: "Batch",
-            action: "批次入库",
-            targetType: "Batch",
-            targetId: created.id,
-            detail: {
-              batchNo: created.batchNo,
-              chemical: chemical.name,
-              quantity,
-              unit: chemical.unit,
-              expiryDate: input.expiryDate.toISOString(),
-              keeperId: keeper.id,
-            },
-          },
-          input.ip,
-        ),
+      await writeAudit(tx, {
+        userId: input.actor.id,
+        userName: input.actor.name,
+        role: input.actor.role,
+        module: "Batch",
+        action: AUDIT_ACTIONS.BATCH_INBOUND,
+        targetType: "Batch",
+        targetId: created.id,
+        detail: {
+          batchNo: created.batchNo,
+          chemical: chemical.name,
+          quantity,
+          unit: chemical.unit,
+          expiryDate: input.expiryDate.toISOString(),
+          keeperId: keeper.id,
+        },
+        ip: input.ip,
       });
 
       return created;
@@ -621,6 +624,9 @@ export async function adjustBatchStock(input: {
     after,
     batch.expiryDate,
   );
+  if (nextStatus !== batch.status) {
+    assertTransition("batch", batch.status, nextStatus);
+  }
 
   await prisma.$transaction(async (tx) => {
     await tx.batch.update({
@@ -642,25 +648,23 @@ export async function adjustBatchStock(input: {
         remark: reason,
       },
     });
-    await tx.auditLog.create({
-      data: buildAuditData(
-        {
-          actor: input.actor,
-          module: "Batch",
-          action: "库存调整",
-          targetType: "Batch",
-          targetId: batch.id,
-          detail: {
-            batchNo: batch.batchNo,
-            before: before.toFixed(3),
-            delta,
-            after: after.toFixed(3),
-            reason,
-            unit: batch.unit,
-          },
-        },
-        input.ip,
-      ),
+    await writeAudit(tx, {
+      userId: input.actor.id,
+      userName: input.actor.name,
+      role: input.actor.role,
+      module: "Batch",
+      action: AUDIT_ACTIONS.BATCH_ADJUST,
+      targetType: "Batch",
+      targetId: batch.id,
+      detail: {
+        batchNo: batch.batchNo,
+        before: before.toFixed(3),
+        delta,
+        after: after.toFixed(3),
+        reason,
+        unit: batch.unit,
+      },
+      ip: input.ip,
     });
   });
 }

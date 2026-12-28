@@ -6,17 +6,18 @@ import {
   WasteStatus,
   type Prisma,
 } from "@/generated/prisma/client";
-import { buildAuditData } from "@/lib/audit";
-import {
-  assertWasteTransition,
-  getNextWasteStatus,
-} from "@/lib/domain/waste";
-import { getRemainingDays } from "@/lib/domain/warning";
+import { assertTransition } from "@/lib/domain/state-machine";
+import { getNextWasteStatus } from "@/lib/domain/waste";
+import { isExpired } from "@/lib/domain/warning";
 import { prisma } from "@/lib/prisma";
 import {
   hasPermission,
   PERMISSIONS,
 } from "@/lib/rbac";
+import {
+  AUDIT_ACTIONS,
+  writeAudit,
+} from "@/lib/services/audit.service";
 import { BusinessError } from "@/lib/services/business-error";
 import {
   SCRAP_WASTE_CATEGORY,
@@ -91,7 +92,7 @@ function isExpiredBatch(batch: {
 }): boolean {
   return (
     batch.status === BatchStatus.EXPIRED_LOCKED ||
-    getRemainingDays({ expiryDate: batch.expiryDate }, new Date()) < 0
+    isExpired(batch.expiryDate)
   );
 }
 
@@ -216,26 +217,24 @@ export async function createWaste(input: {
             select: { id: true, wasteNo: true },
           });
 
-          await tx.auditLog.create({
-            data: buildAuditData(
-              {
-                actor: input.actor,
-                module: "Waste",
-                action: "废液登记",
-                targetType: "WasteRecord",
-                targetId: waste.id,
-                detail: {
-                  wasteNo: waste.wasteNo,
-                  chemicalName,
-                  category,
-                  quantity,
-                  unit,
-                  batchId,
-                  requisitionId,
-                },
-              },
-              input.ip,
-            ),
+          await writeAudit(tx, {
+            userId: input.actor.id,
+            userName: input.actor.name,
+            role: input.actor.role,
+            module: "Waste",
+            action: AUDIT_ACTIONS.WASTE_REGISTER,
+            targetType: "WasteRecord",
+            targetId: waste.id,
+            detail: {
+              wasteNo: waste.wasteNo,
+              chemicalName,
+              category,
+              quantity,
+              unit,
+              batchId,
+              requisitionId,
+            },
+            ip: input.ip,
           });
 
           return waste;
@@ -302,7 +301,7 @@ export async function advanceWaste(input: {
           if (!nextStatus) {
             throw new BusinessError("该废液记录已完成处置");
           }
-          assertWasteTransition(waste.status, nextStatus);
+          assertTransition("waste", waste.status, nextStatus);
 
           const now = new Date();
           let updateData: Prisma.WasteRecordUncheckedUpdateManyInput = {
@@ -369,36 +368,34 @@ export async function advanceWaste(input: {
             );
           }
 
-          await tx.auditLog.create({
-            data: buildAuditData(
-              {
-                actor: input.actor,
-                module: "Waste",
-                action:
-                  nextStatus === WasteStatus.TEMP_STORED
-                    ? "废液暂存"
-                    : nextStatus === WasteStatus.HANDED_OVER
-                      ? "废液移交"
-                      : "废液处置",
-                targetType: "WasteRecord",
-                targetId: waste.id,
-                detail: {
-                  wasteNo: waste.wasteNo,
-                  previousStatus: waste.status,
-                  nextStatus,
-                  storageLocation,
-                  handoverDate: handoverDate?.toISOString() ?? null,
-                  disposalCompany,
-                  receiver,
-                  disposalMethod,
-                  disposedAt:
-                    nextStatus === WasteStatus.DISPOSED
-                      ? input.disposalDate?.toISOString() ?? null
-                      : null,
-                },
-              },
-              input.ip,
-            ),
+          await writeAudit(tx, {
+            userId: input.actor.id,
+            userName: input.actor.name,
+            role: input.actor.role,
+            module: "Waste",
+            action:
+              nextStatus === WasteStatus.TEMP_STORED
+                ? AUDIT_ACTIONS.WASTE_TEMP_STORE
+                : nextStatus === WasteStatus.HANDED_OVER
+                  ? AUDIT_ACTIONS.WASTE_HANDOVER
+                  : AUDIT_ACTIONS.WASTE_DISPOSE,
+            targetType: "WasteRecord",
+            targetId: waste.id,
+            detail: {
+              wasteNo: waste.wasteNo,
+              previousStatus: waste.status,
+              nextStatus,
+              storageLocation,
+              handoverDate: handoverDate?.toISOString() ?? null,
+              disposalCompany,
+              receiver,
+              disposalMethod,
+              disposedAt:
+                nextStatus === WasteStatus.DISPOSED
+                  ? input.disposalDate?.toISOString() ?? null
+                  : null,
+            },
+            ip: input.ip,
           });
 
           if (
@@ -408,6 +405,11 @@ export async function advanceWaste(input: {
             isExpiredBatch(waste.batch)
           ) {
             const remaining = Number(waste.batch.availableQuantity);
+            assertTransition(
+              "batch",
+              waste.batch.status,
+              BatchStatus.DISPOSED,
+            );
             await tx.batch.update({
               where: { id: waste.batch.id },
               data: {
@@ -427,6 +429,20 @@ export async function advanceWaste(input: {
                 remark: "过期批次报废处置",
               },
             });
+            const activeAlerts = await tx.alert.findMany({
+              where: {
+                batchId: waste.batch.id,
+                status: { not: AlertStatus.RESOLVED },
+              },
+              select: { id: true, status: true },
+            });
+            for (const alert of activeAlerts) {
+              assertTransition(
+                "alert",
+                alert.status,
+                AlertStatus.RESOLVED,
+              );
+            }
             await tx.alert.updateMany({
               where: {
                 batchId: waste.batch.id,
@@ -439,23 +455,21 @@ export async function advanceWaste(input: {
                 note: "过期批次报废处置完成",
               },
             });
-            await tx.auditLog.create({
-              data: buildAuditData(
-                {
-                  actor: input.actor,
-                  module: "Waste",
-                  action: "过期批次报废处置",
-                  targetType: "Batch",
-                  targetId: waste.batch.id,
-                  detail: {
-                    batchNo: waste.batch.batchNo,
-                    wasteNo: waste.wasteNo,
-                    remaining,
-                    balanceAfter: 0,
-                  },
-                },
-                input.ip,
-              ),
+            await writeAudit(tx, {
+              userId: input.actor.id,
+              userName: input.actor.name,
+              role: input.actor.role,
+              module: "Waste",
+              action: AUDIT_ACTIONS.BATCH_SCRAP,
+              targetType: "Batch",
+              targetId: waste.batch.id,
+              detail: {
+                batchNo: waste.batch.batchNo,
+                wasteNo: waste.wasteNo,
+                remaining,
+                balanceAfter: 0,
+              },
+              ip: input.ip,
             });
           }
 
@@ -550,23 +564,21 @@ export async function createScrapWasteForBatch(input: {
             select: { id: true, wasteNo: true },
           });
 
-          await tx.auditLog.create({
-            data: buildAuditData(
-              {
-                actor: input.actor,
-                module: "Waste",
-                action: "创建过期批次报废记录",
-                targetType: "WasteRecord",
-                targetId: waste.id,
-                detail: {
-                  batchNo: batch.batchNo,
-                  wasteNo: waste.wasteNo,
-                  quantity: batch.availableQuantity.toString(),
-                  unit: batch.unit,
-                },
-              },
-              input.ip,
-            ),
+          await writeAudit(tx, {
+            userId: input.actor.id,
+            userName: input.actor.name,
+            role: input.actor.role,
+            module: "Waste",
+            action: AUDIT_ACTIONS.WASTE_SCRAP_CREATE,
+            targetType: "WasteRecord",
+            targetId: waste.id,
+            detail: {
+              batchNo: batch.batchNo,
+              wasteNo: waste.wasteNo,
+              quantity: batch.availableQuantity.toString(),
+              unit: batch.unit,
+            },
+            ip: input.ip,
           });
 
           return { ...waste, created: true };

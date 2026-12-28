@@ -5,10 +5,14 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { BatchStatus } from "@/generated/prisma/client";
-import { buildAuditData, getAuditIp } from "@/lib/audit";
+import { getAuditIp } from "@/lib/audit";
 import { requirePermission } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { PERMISSIONS } from "@/lib/rbac";
+import {
+  AUDIT_ACTIONS,
+  writeAudit,
+} from "@/lib/services/audit.service";
 import { chemicalFormSchema } from "@/lib/validators/chemical";
 
 const idSchema = z.string().min(1);
@@ -80,24 +84,22 @@ export async function createChemicalAction(formData: FormData): Promise<void> {
       },
       select: { id: true, code: true, name: true },
     });
-    await tx.auditLog.create({
-      data: buildAuditData(
-        {
-          actor,
-          module: "Chemical",
-          action: "新增化学品",
-          targetType: "Chemical",
-          targetId: created.id,
-          detail: {
-            code: created.code,
-            name: created.name,
-            hazardLevel: data.hazardLevel,
-            nearExpiryDays: data.nearExpiryDays,
-            criticalExpiryDays: data.criticalExpiryDays,
-          },
-        },
-        ip,
-      ),
+    await writeAudit(tx, {
+      userId: actor.id,
+      userName: actor.name,
+      role: actor.role,
+      module: "Chemical",
+      action: AUDIT_ACTIONS.CHEMICAL_CREATE,
+      targetType: "Chemical",
+      targetId: created.id,
+      detail: {
+        code: created.code,
+        name: created.name,
+        hazardLevel: data.hazardLevel,
+        nearExpiryDays: data.nearExpiryDays,
+        criticalExpiryDays: data.criticalExpiryDays,
+      },
+      ip,
     });
     return created;
   });
@@ -167,24 +169,22 @@ export async function updateChemicalAction(formData: FormData): Promise<void> {
         remark: data.remark,
       },
     });
-    await tx.auditLog.create({
-      data: buildAuditData(
-        {
-          actor,
-          module: "Chemical",
-          action: "编辑化学品",
-          targetType: "Chemical",
-          targetId: existing.id,
-          detail: {
-            code: data.code,
-            name: data.name,
-            hazardLevel: data.hazardLevel,
-            nearExpiryDays: data.nearExpiryDays,
-            criticalExpiryDays: data.criticalExpiryDays,
-          },
-        },
-        ip,
-      ),
+    await writeAudit(tx, {
+      userId: actor.id,
+      userName: actor.name,
+      role: actor.role,
+      module: "Chemical",
+      action: AUDIT_ACTIONS.CHEMICAL_UPDATE,
+      targetType: "Chemical",
+      targetId: existing.id,
+      detail: {
+        code: data.code,
+        name: data.name,
+        hazardLevel: data.hazardLevel,
+        nearExpiryDays: data.nearExpiryDays,
+        criticalExpiryDays: data.criticalExpiryDays,
+      },
+      ip,
     });
   });
 
@@ -240,22 +240,22 @@ export async function toggleChemicalAction(formData: FormData): Promise<void> {
       where: { id: chemical.id },
       data: { enabled: nextEnabled },
     });
-    await tx.auditLog.create({
-      data: buildAuditData(
-        {
-          actor,
-          module: "Chemical",
-          action: nextEnabled ? "启用化学品" : "停用化学品",
-          targetType: "Chemical",
-          targetId: chemical.id,
-          detail: {
-            code: chemical.code,
-            name: chemical.name,
-            enabled: nextEnabled,
-          },
-        },
-        ip,
-      ),
+    await writeAudit(tx, {
+      userId: actor.id,
+      userName: actor.name,
+      role: actor.role,
+      module: "Chemical",
+      action: nextEnabled
+        ? AUDIT_ACTIONS.CHEMICAL_ENABLE
+        : AUDIT_ACTIONS.CHEMICAL_DISABLE,
+      targetType: "Chemical",
+      targetId: chemical.id,
+      detail: {
+        code: chemical.code,
+        name: chemical.name,
+        enabled: nextEnabled,
+      },
+      ip,
     });
   });
 

@@ -1,9 +1,4 @@
 import {
-  endOfMonth,
-  startOfMonth,
-} from "date-fns";
-
-import {
   ApprovalAction,
   BatchStatus,
   InventoryTxType,
@@ -11,23 +6,35 @@ import {
   Role,
   type Prisma,
 } from "@/generated/prisma/client";
-import { buildAuditData } from "@/lib/audit";
 import {
-  assertRequisitionTransition,
   getBatchStatusAfterReturn,
   getNextRequisitionStatus,
   getStatusForCurrentStep,
 } from "@/lib/domain/lifecycle";
 import { resolveQuota } from "@/lib/domain/quota";
-import { getRemainingDays } from "@/lib/domain/warning";
+import {
+  assertTransition,
+  canTransition,
+} from "@/lib/domain/state-machine";
+import { isExpired } from "@/lib/domain/warning";
 import { prisma } from "@/lib/prisma";
 import {
   canApproveStep,
+  canConfirmIssue,
+  canRegisterUsage,
   hasPermission,
   parseApproverRoles,
   PERMISSIONS,
 } from "@/lib/rbac";
+import {
+  AUDIT_ACTIONS,
+  writeAudit,
+} from "@/lib/services/audit.service";
 import { BusinessError } from "@/lib/services/business-error";
+import {
+  assertQuotaForRequest,
+  getMonthlyUsedQuantity,
+} from "@/lib/services/quota.service";
 
 export { BusinessError } from "@/lib/services/business-error";
 
@@ -56,10 +63,6 @@ function parseDecimal3(
   }
 
   return amount.toFixed(3);
-}
-
-function isExpired(expiryDate: Date): boolean {
-  return getRemainingDays({ expiryDate }, new Date()) < 0;
 }
 
 const SHANGHAI_DATE_FORMATTER = new Intl.DateTimeFormat("en-CA", {
@@ -190,41 +193,17 @@ export async function createRequisition(input: {
             select: { maxPerRequest: true, maxPerMonth: true },
           });
           const quota = resolveQuota(chemical.hazardLevel, quotaRule);
-          if (Number(quantity) > quota.maxPerRequest) {
-            throw new BusinessError(
-              quota.isDefault
-                ? `未配置额度规则，按默认单次额度 ${quota.maxPerRequest.toFixed(3)} ${chemical.unit} 校验，本次申请超限`
-                : `超过该等级的单次领用额度（上限 ${quota.maxPerRequest.toFixed(3)} ${chemical.unit}）`,
-            );
-          }
-
-          // 本月本人同危险等级、非 REJECTED/CANCELLED 的申请数量之和。
-          const monthly = await tx.requisition.aggregate({
-            _sum: { quantity: true },
-            where: {
-              applicantId: input.actor.id,
-              createdAt: {
-                gte: startOfMonth(now),
-                lte: endOfMonth(now),
-              },
-              status: {
-                notIn: [
-                  RequisitionStatus.REJECTED,
-                  RequisitionStatus.CANCELLED,
-                ],
-              },
-              chemical: { hazardLevel: chemical.hazardLevel },
-            },
+          const usedThisMonth = await getMonthlyUsedQuantity(tx, {
+            applicantId: input.actor.id,
+            hazardLevel: chemical.hazardLevel,
+            now,
           });
-
-          const usedThisMonth = Number(monthly._sum.quantity ?? 0);
-          if (usedThisMonth + Number(quantity) > quota.maxPerMonth) {
-            throw new BusinessError(
-              quota.isDefault
-                ? `未配置额度规则，按默认月度额度 ${quota.maxPerMonth.toFixed(3)} ${chemical.unit} 校验，本月已用 ${usedThisMonth.toFixed(3)}，本次申请超限`
-                : `超过该等级的月度领用额度（本月已用 ${usedThisMonth.toFixed(3)}，上限 ${quota.maxPerMonth.toFixed(3)} ${chemical.unit}）`,
-            );
-          }
+          assertQuotaForRequest({
+            quantity: Number(quantity),
+            usedThisMonth,
+            quota,
+            unit: chemical.unit,
+          });
 
           const status = getStatusForCurrentStep(chain, 1);
           const requisitionNo = await generateRequisitionNo(tx, now);
@@ -246,29 +225,27 @@ export async function createRequisition(input: {
             select: { id: true, requisitionNo: true, status: true },
           });
 
-          await tx.auditLog.create({
-            data: buildAuditData(
-              {
-                actor: input.actor,
-                module: "Requisition",
-                action: "提交领用申请",
-                targetType: "Requisition",
-                targetId: requisition.id,
-                detail: {
-                  requisitionNo: requisition.requisitionNo,
-                  chemical: chemical.name,
-                  batchNo: batch.batchNo,
-                  quantity,
-                  unit: chemical.unit,
-                  initialStatus: status,
-                  quotaIsDefault: quota.isDefault,
-                  maxPerRequest: quota.maxPerRequest,
-                  maxPerMonth: quota.maxPerMonth,
-                  usedThisMonth,
-                },
-              },
-              input.ip,
-            ),
+          await writeAudit(tx, {
+            userId: input.actor.id,
+            userName: input.actor.name,
+            role: input.actor.role,
+            module: "Requisition",
+            action: AUDIT_ACTIONS.REQUISITION_SUBMIT,
+            targetType: "Requisition",
+            targetId: requisition.id,
+            detail: {
+              requisitionNo: requisition.requisitionNo,
+              chemical: chemical.name,
+              batchNo: batch.batchNo,
+              quantity,
+              unit: chemical.unit,
+              initialStatus: status,
+              quotaIsDefault: quota.isDefault,
+              maxPerRequest: quota.maxPerRequest,
+              maxPerMonth: quota.maxPerMonth,
+              usedThisMonth,
+            },
+            ip: input.ip,
           });
 
           return requisition;
@@ -310,30 +287,36 @@ export async function cancelRequisition(input: {
     throw new BusinessError("只能撤回自己的领用申请");
   }
   if (
-    requisition.status !== RequisitionStatus.PENDING_TEACHER &&
-    requisition.status !== RequisitionStatus.PENDING_SAFETY &&
-    requisition.status !== RequisitionStatus.PENDING_ADMIN
+    !canTransition(
+      "requisition",
+      requisition.status,
+      RequisitionStatus.CANCELLED,
+    )
   ) {
     throw new BusinessError("只能撤回待审批状态的领用申请");
   }
 
   await prisma.$transaction(async (tx) => {
-    await tx.requisition.update({
-      where: { id: requisition.id },
+    const updated = await tx.requisition.updateMany({
+      where: {
+        id: requisition.id,
+        status: requisition.status,
+      },
       data: { status: RequisitionStatus.CANCELLED },
     });
-    await tx.auditLog.create({
-      data: buildAuditData(
-        {
-          actor: input.actor,
-          module: "Requisition",
-          action: "撤回领用申请",
-          targetType: "Requisition",
-          targetId: requisition.id,
-          detail: { requisitionNo: requisition.requisitionNo },
-        },
-        input.ip,
-      ),
+    if (updated.count !== 1) {
+      throw new BusinessError("领用申请状态已变化，请刷新后重试");
+    }
+    await writeAudit(tx, {
+      userId: input.actor.id,
+      userName: input.actor.name,
+      role: input.actor.role,
+      module: "Requisition",
+      action: AUDIT_ACTIONS.REQUISITION_WITHDRAW,
+      targetType: "Requisition",
+      targetId: requisition.id,
+      detail: { requisitionNo: requisition.requisitionNo },
+      ip: input.ip,
     });
   });
 }
@@ -398,7 +381,7 @@ export async function processApproval(input: {
     requisition.currentStep,
     input.action,
   );
-  assertRequisitionTransition(requisition.status, nextStatus);
+  assertTransition("requisition", requisition.status, nextStatus);
 
   const comment = input.comment?.trim() || null;
   if (input.action === ApprovalAction.REJECT && !comment) {
@@ -440,27 +423,25 @@ export async function processApproval(input: {
       },
     });
 
-    await tx.auditLog.create({
-      data: buildAuditData(
-        {
-          actor: input.actor,
-          module: "Approval",
-          action:
-            input.action === ApprovalAction.APPROVE
-              ? "审批通过"
-              : "审批驳回",
-          targetType: "Requisition",
-          targetId: requisition.id,
-          detail: {
-            requisitionNo: requisition.requisitionNo,
-            step: requisition.currentStep,
-            action: input.action,
-            comment,
-            nextStatus,
-          },
-        },
-        input.ip,
-      ),
+    await writeAudit(tx, {
+      userId: input.actor.id,
+      userName: input.actor.name,
+      role: input.actor.role,
+      module: "Approval",
+      action:
+        input.action === ApprovalAction.APPROVE
+          ? AUDIT_ACTIONS.APPROVAL_APPROVE
+          : AUDIT_ACTIONS.APPROVAL_REJECT,
+      targetType: "Requisition",
+      targetId: requisition.id,
+      detail: {
+        requisitionNo: requisition.requisitionNo,
+        step: requisition.currentStep,
+        action: input.action,
+        comment,
+        nextStatus,
+      },
+      ip: input.ip,
     });
   });
 }
@@ -470,10 +451,6 @@ export async function issueRequisition(input: {
   requisitionId: string;
   ip: string;
 }) {
-  const canIssueAsSafety =
-    input.actor.role === Role.SAFETY_OFFICER &&
-    (await hasPermission(input.actor, PERMISSIONS.APPROVAL_SAFETY));
-
   for (let attempt = 0; attempt < 5; attempt += 1) {
     try {
       return await prisma.$transaction(
@@ -502,9 +479,7 @@ export async function issueRequisition(input: {
             throw new BusinessError("领用申请不存在");
           }
           if (
-            requisition.applicantId !== input.actor.id &&
-            input.actor.role !== Role.ADMIN &&
-            !canIssueAsSafety
+            !(await canConfirmIssue(input.actor, requisition.applicantId))
           ) {
             throw new BusinessError("当前账号无权确认该申请的领用");
           }
@@ -523,7 +498,8 @@ export async function issueRequisition(input: {
             throw new BusinessError("批次可用库存不足，无法出库");
           }
 
-          assertRequisitionTransition(
+          assertTransition(
+            "requisition",
             requisition.status,
             RequisitionStatus.ISSUED,
           );
@@ -534,6 +510,9 @@ export async function issueRequisition(input: {
             availableAfter <= 0
               ? BatchStatus.EXHAUSTED
               : BatchStatus.IN_STOCK;
+          if (nextBatchStatus !== batch.status) {
+            assertTransition("batch", batch.status, nextBatchStatus);
+          }
 
           const requisitionUpdated = await tx.requisition.updateMany({
             where: {
@@ -581,24 +560,22 @@ export async function issueRequisition(input: {
             },
           });
 
-          await tx.auditLog.create({
-            data: buildAuditData(
-              {
-                actor: input.actor,
-                module: "Requisition",
-                action: "确认领用出库",
-                targetType: "Requisition",
-                targetId: requisition.id,
-                detail: {
-                  requisitionNo: requisition.requisitionNo,
-                  batchNo: batch.batchNo,
-                  quantity: requisition.quantity.toString(),
-                  unit: requisition.unit,
-                  balanceAfter: availableAfter.toFixed(3),
-                },
-              },
-              input.ip,
-            ),
+          await writeAudit(tx, {
+            userId: input.actor.id,
+            userName: input.actor.name,
+            role: input.actor.role,
+            module: "Requisition",
+            action: AUDIT_ACTIONS.REQUISITION_ISSUE,
+            targetType: "Requisition",
+            targetId: requisition.id,
+            detail: {
+              requisitionNo: requisition.requisitionNo,
+              batchNo: batch.batchNo,
+              quantity: requisition.quantity.toString(),
+              unit: requisition.unit,
+              balanceAfter: availableAfter.toFixed(3),
+            },
+            ip: input.ip,
           });
         },
         { isolationLevel: "Serializable" },
@@ -653,11 +630,9 @@ export async function registerUsage(input: {
             throw new BusinessError("领用申请不存在");
           }
           if (
-            requisition.applicantId !== input.actor.id &&
-            input.actor.role !== Role.ADMIN &&
-            input.actor.role !== Role.SAFETY_OFFICER
+            !(await canRegisterUsage(input.actor, requisition.applicantId))
           ) {
-            throw new BusinessError("只能登记自己的使用记录");
+            throw new BusinessError("当前账号无权登记该申请的使用记录");
           }
           if (requisition.status !== RequisitionStatus.ISSUED) {
             throw new BusinessError("只有已领用待使用的申请才能登记使用");
@@ -682,7 +657,8 @@ export async function registerUsage(input: {
             );
           }
 
-          assertRequisitionTransition(
+          assertTransition(
+            "requisition",
             requisition.status,
             RequisitionStatus.USED,
           );
@@ -727,6 +703,9 @@ export async function registerUsage(input: {
               batch.status,
               isExpired(batch.expiryDate),
             );
+            if (nextBatchStatus !== batch.status) {
+              assertTransition("batch", batch.status, nextBatchStatus);
+            }
 
             await tx.batch.update({
               where: { id: batch.id },
@@ -750,24 +729,22 @@ export async function registerUsage(input: {
             });
           }
 
-          await tx.auditLog.create({
-            data: buildAuditData(
-              {
-                actor: input.actor,
-                module: "Usage",
-                action: "提交使用登记",
-                targetType: "Requisition",
-                targetId: requisition.id,
-                detail: {
-                  requisitionNo: requisition.requisitionNo,
-                  usedQuantity,
-                  returnedQuantity,
-                  unit: requisition.unit,
-                  remark,
-                },
-              },
-              input.ip,
-            ),
+          await writeAudit(tx, {
+            userId: input.actor.id,
+            userName: input.actor.name,
+            role: input.actor.role,
+            module: "Usage",
+            action: AUDIT_ACTIONS.USAGE_REGISTER,
+            targetType: "Requisition",
+            targetId: requisition.id,
+            detail: {
+              requisitionNo: requisition.requisitionNo,
+              usedQuantity,
+              returnedQuantity,
+              unit: requisition.unit,
+              remark,
+            },
+            ip: input.ip,
           });
         },
         { isolationLevel: "Serializable" },

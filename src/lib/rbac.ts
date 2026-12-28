@@ -90,6 +90,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Role, PermissionCode[]> = {
     PERMISSIONS.WARNING_MANAGE,
     PERMISSIONS.WASTE_MANAGE,
     PERMISSIONS.REPORT_READ,
+    PERMISSIONS.AUDIT_READ,
   ],
   [Role.ADMIN]: PERMISSION_CODE_LIST,
 };
@@ -129,6 +130,7 @@ export const DEFAULT_ROLE_MENUS: Record<Role, string[]> = {
     "/waste",
     "/warnings",
     "/reports",
+    "/audit-logs",
   ],
   [Role.ADMIN]: [
     "/dashboard",
@@ -153,6 +155,10 @@ export const APPROVER_ROLES: Role[] = [
 
 export type RbacUser = {
   role: Role;
+};
+
+export type RbacActor = RbacUser & {
+  id: string;
 };
 
 export type ApprovalRuleLike = {
@@ -420,6 +426,60 @@ export async function canApproveStep(
     return hasPermission(user, PERMISSIONS.APPROVAL_READ);
   }
   return false;
+}
+
+export async function canConfirmIssue(
+  user: RbacActor,
+  applicantId: string,
+): Promise<boolean> {
+  if (user.id === applicantId) {
+    return true;
+  }
+  if (user.role === Role.ADMIN) {
+    return true;
+  }
+  if (user.role === Role.SAFETY_OFFICER) {
+    return hasPermission(user, PERMISSIONS.APPROVAL_SAFETY);
+  }
+  return false;
+}
+
+export async function canRegisterUsage(
+  user: RbacActor,
+  applicantId: string,
+): Promise<boolean> {
+  const eligible =
+    user.id === applicantId ||
+    user.role === Role.ADMIN ||
+    user.role === Role.SAFETY_OFFICER;
+  if (!eligible) {
+    return false;
+  }
+  return hasPermission(user, PERMISSIONS.USAGE_CREATE);
+}
+
+export function canViewAllWaste(user: RbacActor): boolean {
+  return (
+    user.role === Role.TEACHER ||
+    user.role === Role.SAFETY_OFFICER ||
+    user.role === Role.ADMIN
+  );
+}
+
+export function canViewWasteRecord(
+  user: RbacActor,
+  waste: {
+    createdById: string | null;
+    requisitionApplicantId?: string | null;
+  },
+): boolean {
+  if (canViewAllWaste(user)) {
+    return true;
+  }
+  return (
+    waste.createdById === user.id ||
+    waste.requisitionApplicantId === user.id
+  );
 }
 
 /**

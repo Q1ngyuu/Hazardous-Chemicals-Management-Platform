@@ -40,6 +40,17 @@ export function getRemainingDays(
   return shanghaiDayNumber(expiryDate) - shanghaiDayNumber(today);
 }
 
+export function isExpired(
+  input: WarningBatch | Date,
+  today: Date = new Date(),
+): boolean {
+  const remaining =
+    input instanceof Date
+      ? getRemainingDays(input, today)
+      : getRemainingDays(input, today);
+  return remaining < 0;
+}
+
 export function getWarningLevel(
   batch: WarningBatch,
   config: WarningConfig,

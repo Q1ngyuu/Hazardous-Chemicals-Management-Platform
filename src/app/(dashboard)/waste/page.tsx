@@ -23,14 +23,11 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import {
-  Role,
-  WasteStatus,
-  type Prisma,
-} from "@/generated/prisma/client";
+import { WasteStatus, type Prisma } from "@/generated/prisma/client";
 import { requirePermission } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import {
+  canViewAllWaste,
   hasPermission,
   PERMISSIONS,
 } from "@/lib/rbac";
@@ -81,10 +78,7 @@ export default async function WastePage({
   const params = await searchParams;
   const flash = getFlash(params.message, params.error);
   const canCreate = await hasPermission(user, PERMISSIONS.WASTE_CREATE);
-  const canViewAll =
-    user.role === Role.TEACHER ||
-    user.role === Role.SAFETY_OFFICER ||
-    user.role === Role.ADMIN;
+  const canViewAll = canViewAllWaste(user);
 
   const selectedStatus =
     params.status &&

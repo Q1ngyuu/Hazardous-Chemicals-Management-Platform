@@ -4,66 +4,27 @@ import {
   RequisitionStatus,
   Role,
 } from "@/generated/prisma/client";
+import {
+  assertTransition,
+  canTransition,
+  STATE_TRANSITIONS,
+} from "@/lib/domain/state-machine";
 
-export const REQUISITION_TRANSITIONS: Record<
-  RequisitionStatus,
-  readonly RequisitionStatus[]
-> = {
-  [RequisitionStatus.PENDING_TEACHER]: [
-    RequisitionStatus.PENDING_SAFETY,
-    RequisitionStatus.PENDING_ADMIN,
-    RequisitionStatus.APPROVED,
-    RequisitionStatus.REJECTED,
-    RequisitionStatus.CANCELLED,
-  ],
-  [RequisitionStatus.PENDING_SAFETY]: [
-    RequisitionStatus.PENDING_TEACHER,
-    RequisitionStatus.PENDING_ADMIN,
-    RequisitionStatus.APPROVED,
-    RequisitionStatus.REJECTED,
-    RequisitionStatus.CANCELLED,
-  ],
-  [RequisitionStatus.PENDING_ADMIN]: [
-    RequisitionStatus.PENDING_TEACHER,
-    RequisitionStatus.PENDING_SAFETY,
-    RequisitionStatus.APPROVED,
-    RequisitionStatus.REJECTED,
-    RequisitionStatus.CANCELLED,
-  ],
-  [RequisitionStatus.APPROVED]: [
-    RequisitionStatus.ISSUED,
-    RequisitionStatus.CANCELLED,
-  ],
-  [RequisitionStatus.ISSUED]: [RequisitionStatus.USED],
-  [RequisitionStatus.USED]: [],
-  [RequisitionStatus.REJECTED]: [],
-  [RequisitionStatus.CANCELLED]: [],
-};
-
-export const BATCH_TRANSITIONS: Record<
-  BatchStatus,
-  readonly BatchStatus[]
-> = {
-  IN_STOCK: ["EXHAUSTED", "EXPIRED_LOCKED", "DISPOSED"],
-  EXHAUSTED: ["IN_STOCK", "DISPOSED"],
-  EXPIRED_LOCKED: ["DISPOSED"],
-  DISPOSED: [],
-};
+export const REQUISITION_TRANSITIONS = STATE_TRANSITIONS.requisition;
+export const BATCH_TRANSITIONS = STATE_TRANSITIONS.batch;
 
 export function canTransitionRequisition(
   from: RequisitionStatus,
   to: RequisitionStatus,
 ): boolean {
-  return REQUISITION_TRANSITIONS[from].includes(to);
+  return canTransition("requisition", from, to);
 }
 
 export function assertRequisitionTransition(
   from: RequisitionStatus,
   to: RequisitionStatus,
 ): void {
-  if (!canTransitionRequisition(from, to)) {
-    throw new Error(`不允许的领用状态流转：${from} → ${to}`);
-  }
+  assertTransition("requisition", from, to);
 }
 
 export function getBatchStatusAfterReturn(

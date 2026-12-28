@@ -1,6 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { format } from "date-fns";
+import {
+  endOfDay,
+  format,
+  isValid,
+  parseISO,
+  startOfDay,
+} from "date-fns";
 import { ScrollText, Search } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -13,6 +19,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   Table,
   TableBody,
@@ -21,6 +28,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import type { Prisma } from "@/generated/prisma/client";
 import { requirePermission } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { PERMISSIONS } from "@/lib/rbac";
@@ -33,30 +41,61 @@ export const metadata: Metadata = {
 
 const PAGE_SIZE = 15;
 
+function parseDateFilter(value?: string): Date | null {
+  if (!value) {
+    return null;
+  }
+  const date = parseISO(value);
+  return isValid(date) ? date : null;
+}
+
 export default async function AuditLogsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; page?: string }>;
+  searchParams: Promise<{
+    from?: string;
+    to?: string;
+    module?: string;
+    action?: string;
+    user?: string;
+    page?: string;
+  }>;
 }) {
   await requirePermission(PERMISSIONS.AUDIT_READ);
   const params = await searchParams;
-  const q = params.q?.trim() ?? "";
+  const fromDate = parseDateFilter(params.from);
+  const toDate = parseDateFilter(params.to);
+  const moduleFilter = params.module?.trim() ?? "";
+  const actionFilter = params.action?.trim() ?? "";
+  const userFilter = params.user?.trim() ?? "";
   const requestedPage = Number(params.page ?? "1");
   const page =
     Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
 
-  const where = q
-    ? {
-        OR: [
-          { userName: { contains: q, mode: "insensitive" as const } },
-          { action: { contains: q, mode: "insensitive" as const } },
-          { module: { contains: q, mode: "insensitive" as const } },
-          { targetId: { contains: q, mode: "insensitive" as const } },
-        ],
-      }
-    : {};
+  const and: Prisma.AuditLogWhereInput[] = [];
+  if (fromDate || toDate) {
+    and.push({
+      createdAt: {
+        ...(fromDate ? { gte: startOfDay(fromDate) } : {}),
+        ...(toDate ? { lte: endOfDay(toDate) } : {}),
+      },
+    });
+  }
+  if (moduleFilter) {
+    and.push({ module: moduleFilter });
+  }
+  if (actionFilter) {
+    and.push({ action: actionFilter });
+  }
+  if (userFilter) {
+    and.push({
+      userName: { contains: userFilter, mode: "insensitive" },
+    });
+  }
+  const where: Prisma.AuditLogWhereInput =
+    and.length > 0 ? { AND: and } : {};
 
-  const [total, logs] = await Promise.all([
+  const [total, logs, moduleRows, actionRows] = await Promise.all([
     prisma.auditLog.count({ where }),
     prisma.auditLog.findMany({
       where,
@@ -76,17 +115,27 @@ export default async function AuditLogsPage({
         createdAt: true,
       },
     }),
+    prisma.auditLog.findMany({
+      distinct: ["module"],
+      orderBy: { module: "asc" },
+      select: { module: true },
+    }),
+    prisma.auditLog.findMany({
+      distinct: ["action"],
+      orderBy: { action: "asc" },
+      select: { action: true },
+    }),
   ]);
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const pageHref = (target: number) => {
     const query = new URLSearchParams();
-    if (q) {
-      query.set("q", q);
-    }
-    if (target > 1) {
-      query.set("page", String(target));
-    }
+    if (params.from) query.set("from", params.from);
+    if (params.to) query.set("to", params.to);
+    if (moduleFilter) query.set("module", moduleFilter);
+    if (actionFilter) query.set("action", actionFilter);
+    if (userFilter) query.set("user", userFilter);
+    if (target > 1) query.set("page", String(target));
     const suffix = query.toString();
     return suffix ? `/audit-logs?${suffix}` : "/audit-logs";
   };
@@ -96,7 +145,7 @@ export default async function AuditLogsPage({
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">审计日志</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          查看关键写操作的操作人、时间、对象与变更详情。
+          只读查看关键写操作的操作人、时间、模块、动作与完整详情；不提供修改或删除入口。
         </p>
       </div>
 
@@ -109,20 +158,83 @@ export default async function AuditLogsPage({
           <CardDescription>共 {total} 条记录。</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <form className="flex flex-wrap gap-2">
-            <Input
-              name="q"
-              defaultValue={q}
-              placeholder="搜索操作人、模块、动作或对象 ID"
-              className="w-full sm:w-80"
-            />
-            <button
-              type="submit"
-              className={cn(buttonVariants({ size: "sm" }))}
-            >
-              <Search className="size-4" />
-              搜索
-            </button>
+          <form className="grid gap-4 md:grid-cols-5">
+            <div className="space-y-1.5">
+              <Label htmlFor="audit-from">时间从</Label>
+              <Input
+                id="audit-from"
+                name="from"
+                type="date"
+                defaultValue={params.from ?? ""}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="audit-to">时间到</Label>
+              <Input
+                id="audit-to"
+                name="to"
+                type="date"
+                defaultValue={params.to ?? ""}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="audit-module">模块</Label>
+              <select
+                id="audit-module"
+                name="module"
+                defaultValue={moduleFilter}
+                className="h-9 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm"
+              >
+                <option value="">全部模块</option>
+                {moduleRows.map((row) => (
+                  <option key={row.module} value={row.module}>
+                    {row.module}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="audit-action">操作</Label>
+              <select
+                id="audit-action"
+                name="action"
+                defaultValue={actionFilter}
+                className="h-9 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm"
+              >
+                <option value="">全部操作</option>
+                {actionRows.map((row) => (
+                  <option key={row.action} value={row.action}>
+                    {row.action}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="audit-user">操作人</Label>
+              <Input
+                id="audit-user"
+                name="user"
+                defaultValue={userFilter}
+                placeholder="姓名关键词"
+              />
+            </div>
+            <div className="flex items-end gap-2 md:col-span-5">
+              <button
+                type="submit"
+                className={cn(buttonVariants({ size: "sm" }))}
+              >
+                <Search className="size-4" />
+                筛选
+              </button>
+              <Link
+                href="/audit-logs"
+                className={cn(
+                  buttonVariants({ variant: "outline", size: "sm" }),
+                )}
+              >
+                重置
+              </Link>
+            </div>
           </form>
 
           <div className="overflow-x-auto rounded-lg border">
@@ -132,9 +244,9 @@ export default async function AuditLogsPage({
                   <TableHead>时间</TableHead>
                   <TableHead>操作人</TableHead>
                   <TableHead>模块</TableHead>
-                  <TableHead>动作</TableHead>
+                  <TableHead>操作</TableHead>
                   <TableHead>对象</TableHead>
-                  <TableHead>详情</TableHead>
+                  <TableHead>操作详情</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -167,11 +279,16 @@ export default async function AuditLogsPage({
                         {log.targetType ?? "-"}
                         {log.targetId ? ` / ${log.targetId}` : ""}
                       </TableCell>
-                      <TableCell className="max-w-80">
+                      <TableCell className="min-w-64">
                         {log.detail ? (
-                          <code className="line-clamp-2 break-all text-xs text-muted-foreground">
-                            {JSON.stringify(log.detail)}
-                          </code>
+                          <details>
+                            <summary className="cursor-pointer text-xs text-primary">
+                              查看操作详情
+                            </summary>
+                            <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-2 text-xs text-muted-foreground">
+                              {JSON.stringify(log.detail, null, 2)}
+                            </pre>
+                          </details>
                         ) : (
                           "-"
                         )}
@@ -191,7 +308,9 @@ export default async function AuditLogsPage({
               {page > 1 ? (
                 <Link
                   href={pageHref(page - 1)}
-                  className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+                  className={cn(
+                    buttonVariants({ variant: "outline", size: "sm" }),
+                  )}
                 >
                   上一页
                 </Link>
@@ -199,7 +318,9 @@ export default async function AuditLogsPage({
               {page < totalPages ? (
                 <Link
                   href={pageHref(page + 1)}
-                  className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+                  className={cn(
+                    buttonVariants({ variant: "outline", size: "sm" }),
+                  )}
                 >
                   下一页
                 </Link>

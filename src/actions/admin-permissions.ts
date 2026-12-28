@@ -5,10 +5,14 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { Role } from "@/generated/prisma/client";
-import { buildAuditData, getAuditIp } from "@/lib/audit";
+import { getAuditIp } from "@/lib/audit";
 import { requirePermission } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { invalidateRbacCache, PERMISSIONS } from "@/lib/rbac";
+import {
+  AUDIT_ACTIONS,
+  writeAudit,
+} from "@/lib/services/audit.service";
 
 const roleSchema = z.enum([
   Role.STUDENT,
@@ -59,21 +63,19 @@ export async function saveRolePermissionsAction(
       });
     }
 
-    await tx.auditLog.create({
-      data: buildAuditData(
-        {
-          actor: admin,
-          module: "Admin",
-          action: "更新角色权限",
-          targetType: "Role",
-          targetId: role,
-          detail: {
-            role,
-            permissionCodes,
-          },
-        },
-        ip,
-      ),
+    await writeAudit(tx, {
+      userId: admin.id,
+      userName: admin.name,
+      role: admin.role,
+      module: "Admin",
+      action: AUDIT_ACTIONS.PERMISSION_UPDATE,
+      targetType: "Role",
+      targetId: role,
+      detail: {
+        role,
+        permissionCodes,
+      },
+      ip,
     });
   });
 

@@ -6,10 +6,14 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { Role, UserStatus } from "@/generated/prisma/client";
-import { buildAuditData, getAuditIp } from "@/lib/audit";
+import { getAuditIp } from "@/lib/audit";
 import { requirePermission } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { PERMISSIONS } from "@/lib/rbac";
+import {
+  AUDIT_ACTIONS,
+  writeAudit,
+} from "@/lib/services/audit.service";
 
 export type CreateUserState = {
   error?: string;
@@ -119,23 +123,21 @@ export async function createUserAction(
       select: { id: true },
     });
 
-    await tx.auditLog.create({
-      data: buildAuditData(
-        {
-          actor: admin,
-          module: "Admin",
-          action: "新增用户",
-          targetType: "User",
-          targetId: created.id,
-          detail: {
-            username: data.username,
-            name: data.name,
-            role: data.role,
-            studentNo: data.studentNo || null,
-          },
-        },
-        ip,
-      ),
+    await writeAudit(tx, {
+      userId: admin.id,
+      userName: admin.name,
+      role: admin.role,
+      module: "Admin",
+      action: AUDIT_ACTIONS.USER_CREATE,
+      targetType: "User",
+      targetId: created.id,
+      detail: {
+        username: data.username,
+        name: data.name,
+        role: data.role,
+        studentNo: data.studentNo || null,
+      },
+      ip,
     });
   });
 
@@ -185,22 +187,23 @@ export async function toggleUserStatusAction(formData: FormData): Promise<void> 
       },
     });
 
-    await tx.auditLog.create({
-      data: buildAuditData(
-        {
-          actor: admin,
-          module: "Admin",
-          action: nextStatus === UserStatus.DISABLED ? "停用用户" : "启用用户",
-          targetType: "User",
-          targetId: target.id,
-          detail: {
-            username: target.username,
-            name: target.name,
-            status: nextStatus,
-          },
-        },
-        ip,
-      ),
+    await writeAudit(tx, {
+      userId: admin.id,
+      userName: admin.name,
+      role: admin.role,
+      module: "Admin",
+      action:
+        nextStatus === UserStatus.DISABLED
+          ? AUDIT_ACTIONS.USER_DISABLE
+          : AUDIT_ACTIONS.USER_ENABLE,
+      targetType: "User",
+      targetId: target.id,
+      detail: {
+        username: target.username,
+        name: target.name,
+        status: nextStatus,
+      },
+      ip,
     });
   });
 
@@ -245,21 +248,19 @@ export async function resetUserPasswordAction(
       },
     });
 
-    await tx.auditLog.create({
-      data: buildAuditData(
-        {
-          actor: admin,
-          module: "Admin",
-          action: "重置用户密码",
-          targetType: "User",
-          targetId: target.id,
-          detail: {
-            username: target.username,
-            name: target.name,
-          },
-        },
-        ip,
-      ),
+    await writeAudit(tx, {
+      userId: admin.id,
+      userName: admin.name,
+      role: admin.role,
+      module: "Admin",
+      action: AUDIT_ACTIONS.USER_PASSWORD_RESET,
+      targetType: "User",
+      targetId: target.id,
+      detail: {
+        username: target.username,
+        name: target.name,
+      },
+      ip,
     });
   });
 

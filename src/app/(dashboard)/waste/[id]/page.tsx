@@ -19,12 +19,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   RequisitionStatus,
-  Role,
   WasteStatus,
 } from "@/generated/prisma/client";
 import { requirePermission } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import {
+  canViewWasteRecord,
   hasPermission,
   PERMISSIONS,
 } from "@/lib/rbac";
@@ -117,12 +117,10 @@ export default async function WasteDetailPage({
     notFound();
   }
 
-  const canView =
-    user.role === Role.TEACHER ||
-    user.role === Role.SAFETY_OFFICER ||
-    user.role === Role.ADMIN ||
-    waste.createdById === user.id ||
-    waste.requisition?.applicantId === user.id;
+  const canView = canViewWasteRecord(user, {
+    createdById: waste.createdById,
+    requisitionApplicantId: waste.requisition?.applicantId ?? null,
+  });
   if (!canView) {
     forbidden();
   }

@@ -373,6 +373,7 @@ const rolePermissionSeeds: Array<{ role: Role; permissionCodes: string[] }> = [
       "warning:manage",
       "waste:manage",
       "report:read",
+      "audit:read",
     ],
   },
   {

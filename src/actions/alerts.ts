@@ -4,15 +4,19 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
-import {
-  AlertStatus,
-  WarningLevel,
-} from "@/generated/prisma/client";
-import { buildAuditData, getAuditIp } from "@/lib/audit";
+import { getAuditIp } from "@/lib/audit";
 import { requirePermission } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { PERMISSIONS } from "@/lib/rbac";
-import { syncWarnings } from "@/lib/services/warning.service";
+import {
+  AUDIT_ACTIONS,
+  writeAudit,
+} from "@/lib/services/audit.service";
+import { BusinessError } from "@/lib/services/business-error";
+import {
+  handleAlert,
+  syncWarnings,
+} from "@/lib/services/warning.service";
 
 const handleSchema = z.enum(["ACK", "RESOLVE"]);
 const idSchema = z.string().min(1);
@@ -37,73 +41,20 @@ export async function handleAlertAction(formData: FormData): Promise<void> {
     );
   }
 
-  const alert = await prisma.alert.findUnique({
-    where: { id: id.data },
-    select: {
-      id: true,
-      status: true,
-      level: true,
-      batch: {
-        select: { batchNo: true, chemical: { select: { name: true } } },
-      },
-    },
-  });
-  if (!alert) {
-    redirect("/warnings?error=预警记录不存在");
-  }
-  if (alert.status === AlertStatus.RESOLVED) {
-    redirect("/warnings?error=该预警已解决");
-  }
-  if (
-    action.data === "ACK" &&
-    alert.status !== AlertStatus.OPEN
-  ) {
-    redirect("/warnings?error=该预警已确认，无需重复确认");
-  }
-  if (
-    action.data === "RESOLVE" &&
-    alert.level === WarningLevel.L3
-  ) {
-    redirect(
-      "/warnings?error=L3 过期批次需通过过期批次处置流程关闭，不能在预警页直接解决",
-    );
-  }
-
-  const nextStatus =
-    action.data === "ACK" ? AlertStatus.ACKNOWLEDGED : AlertStatus.RESOLVED;
-  const ip = await getAuditIp();
-
-  await prisma.$transaction(async (tx) => {
-    await tx.alert.update({
-      where: { id: alert.id },
-      data: {
-        status: nextStatus,
-        handledBy: actor.id,
-        handledAt: new Date(),
-        note,
-      },
+  try {
+    await handleAlert({
+      actor,
+      alertId: id.data,
+      action: action.data,
+      note,
+      ip: await getAuditIp(),
     });
-    await tx.auditLog.create({
-      data: buildAuditData(
-        {
-          actor,
-          module: "Warning",
-          action:
-            action.data === "ACK" ? "确认预警" : "解决预警",
-          targetType: "Alert",
-          targetId: alert.id,
-          detail: {
-            level: alert.level,
-            batchNo: alert.batch.batchNo,
-            chemical: alert.batch.chemical.name,
-            status: nextStatus,
-            note,
-          },
-        },
-        ip,
-      ),
-    });
-  });
+  } catch (error) {
+    if (error instanceof BusinessError) {
+      redirect(`/warnings?error=${encodeURIComponent(error.message)}`);
+    }
+    throw error;
+  }
 
   revalidatePath("/warnings");
   revalidatePath("/dashboard");
@@ -115,18 +66,18 @@ export async function syncWarningsAction(): Promise<void> {
   const result = await syncWarnings();
   const ip = await getAuditIp();
 
-  await prisma.auditLog.create({
-    data: buildAuditData(
-      {
-        actor,
-        module: "Warning",
-        action: "同步预警",
-        targetType: "Alert",
-        targetId: "batch",
-        detail: result,
-      },
+  await prisma.$transaction(async (tx) => {
+    await writeAudit(tx, {
+      userId: actor.id,
+      userName: actor.name,
+      role: actor.role,
+      module: "Warning",
+      action: AUDIT_ACTIONS.ALERT_SYNC,
+      targetType: "Alert",
+      targetId: "batch",
+      detail: result,
       ip,
-    ),
+    });
   });
 
   revalidatePath("/warnings");

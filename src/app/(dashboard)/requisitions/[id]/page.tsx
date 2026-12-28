@@ -31,6 +31,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  InventoryTxType,
   RequisitionStatus,
 } from "@/generated/prisma/client";
 import { requirePermission } from "@/lib/auth";
@@ -40,6 +41,7 @@ import { getRequisitionDetailForViewer } from "@/lib/services/requisition-query.
 import {
   APPROVAL_ACTION_LABELS,
   BATCH_STATUS_LABELS,
+  INVENTORY_TX_TYPE_LABELS,
   REQUISITION_STATUS_LABELS,
   WARNING_LEVEL_LABELS,
   WASTE_STATUS_LABELS,
@@ -105,6 +107,12 @@ export default async function RequisitionDetailPage({
   }
   const requisition = result;
 
+  const wasteById = new Map(
+    requisition.wasteRecords.map((waste) => [waste.id, waste]),
+  );
+  const hasIssueTransaction = requisition.inventoryTransactions.some(
+    (transaction) => transaction.type === InventoryTxType.REQUISITION_OUT,
+  );
   const timeline = [
     {
       label: "提交领用申请",
@@ -121,7 +129,29 @@ export default async function RequisitionDetailPage({
         .filter(Boolean)
         .join(" · "),
     })),
-    ...(requisition.issuedAt
+    ...requisition.inventoryTransactions.map((transaction) => {
+      const quantity = Math.abs(Number(transaction.quantity)).toFixed(3);
+      if (transaction.type === InventoryTxType.REQUISITION_OUT) {
+        return {
+          label: "确认领用出库",
+          time: transaction.createdAt,
+          description: `批次 ${requisition.batchNo} · 出库 ${quantity} ${requisition.unit} · 余额 ${transaction.balanceAfter} ${requisition.unit}`,
+        };
+      }
+      if (transaction.type === InventoryTxType.RETURN) {
+        return {
+          label: "使用登记余量回库",
+          time: transaction.createdAt,
+          description: `回库 ${quantity} ${requisition.unit} · 余额 ${transaction.balanceAfter} ${requisition.unit}`,
+        };
+      }
+      return {
+        label: `库存流水 · ${INVENTORY_TX_TYPE_LABELS[transaction.type]}`,
+        time: transaction.createdAt,
+        description: `数量 ${transaction.quantity} ${requisition.unit} · 余额 ${transaction.balanceAfter} ${requisition.unit}`,
+      };
+    }),
+    ...(requisition.issuedAt && !hasIssueTransaction
       ? [
           {
             label: "确认领用出库",
@@ -130,23 +160,64 @@ export default async function RequisitionDetailPage({
           },
         ]
       : []),
-    ...(requisition.usedAt
+    ...(requisition.usage
+      ? [
+          {
+            label: "使用登记",
+            time: requisition.usage.usageDate,
+            description: `实际使用 ${requisition.usage.usedQuantity} ${requisition.unit} · 回库 ${requisition.usage.returnedQuantity} ${requisition.unit}${requisition.usage.remark ? ` · 备注：${requisition.usage.remark}` : ""}`,
+          },
+        ]
+      : []),
+    ...requisition.wasteRecords.map((waste) => ({
+      label: `关联废液登记 · ${waste.wasteNo}`,
+      time: waste.createdAt,
+      description: `${waste.chemicalName} · ${waste.quantity} ${waste.unit} · ${WASTE_STATUS_LABELS[waste.status]}`,
+    })),
+    ...requisition.auditLogs
+      .filter((log) => {
+        if (
+          log.targetType === "Requisition" &&
+          log.action === "撤回领用申请"
+        ) {
+          return true;
+        }
+        if (
+          log.targetType === "WasteRecord" &&
+          ["废液暂存", "废液移交", "废液处置"].includes(log.action)
+        ) {
+          return true;
+        }
+        if (
+          log.targetType === "Batch" &&
+          log.action === "过期批次报废处置"
+        ) {
+          return true;
+        }
+        return false;
+      })
+      .map((log) => {
+        let description = `操作人：${log.userName}`;
+        if (log.targetType === "WasteRecord") {
+          const waste = wasteById.get(log.targetId ?? "");
+          description = waste
+            ? `废液 ${waste.wasteNo} · ${waste.category} · 操作人：${log.userName}`
+            : `关联废液 · 操作人：${log.userName}`;
+        } else if (log.targetType === "Batch") {
+          description = `批次 ${requisition.batchNo} · 操作人：${log.userName}`;
+        }
+        return {
+          label: log.action,
+          time: log.createdAt,
+          description,
+        };
+      }),
+    ...(requisition.usedAt && !requisition.usage
       ? [
           {
             label: "使用登记完成",
             time: requisition.usedAt,
-            description: requisition.usage
-              ? `使用 ${requisition.usage.usedQuantity} ${requisition.unit}，回库 ${requisition.usage.returnedQuantity} ${requisition.unit}`
-              : "使用登记完成",
-          },
-        ]
-      : []),
-    ...(requisition.status === RequisitionStatus.CANCELLED
-      ? [
-          {
-            label: "申请人撤回",
-            time: requisition.updatedAt,
-            description: "待审批申请已撤回，状态置为已取消",
+            description: "使用登记完成",
           },
         ]
       : []),
@@ -194,7 +265,7 @@ export default async function RequisitionDetailPage({
             className={cn(buttonVariants({ variant: "outline" }))}
           >
             <History className="size-4" />
-            查看状态时间线
+            查看全流程时间线
           </a>
           {requisition.canWithdraw ? (
             <form action={cancelRequisitionAction}>
@@ -543,10 +614,10 @@ export default async function RequisitionDetailPage({
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <History className="size-4" />
-            状态时间线
+            全流程时间线
           </CardTitle>
           <CardDescription>
-            从提交、审批到领用与使用登记的关键状态节点。
+            合并提交、审批、领用出库、使用登记、余量回库、废液与处置记录及审计事件。
           </CardDescription>
         </CardHeader>
         <CardContent>

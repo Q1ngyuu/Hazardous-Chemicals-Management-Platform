@@ -46,7 +46,7 @@ describe("废液状态机", () => {
           WasteStatus.DISPOSED,
           WasteStatus.TEMP_STORED,
         ),
-    ).toThrow("不允许的废液状态流转");
+    ).toThrow("不允许的状态流转");
   });
 
   it("允许单步合法流转", () => {
