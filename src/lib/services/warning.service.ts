@@ -92,6 +92,12 @@ export async function handleAlert(input: {
       "L3 过期批次需通过过期批次处置流程关闭，不能在预警页直接解决",
     );
   }
+  if (
+    input.action === "RESOLVE" &&
+    !canTransition("alert", alert.status, nextStatus)
+  ) {
+    throw new BusinessError("该预警需先确认后再解决");
+  }
   assertTransition("alert", alert.status, nextStatus);
 
   await prisma.$transaction(async (tx) => {

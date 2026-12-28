@@ -437,11 +437,24 @@ export async function advanceWaste(input: {
               select: { id: true, status: true },
             });
             for (const alert of activeAlerts) {
-              assertTransition(
-                "alert",
-                alert.status,
-                AlertStatus.RESOLVED,
-              );
+              if (alert.status === AlertStatus.OPEN) {
+                assertTransition(
+                  "alert",
+                  AlertStatus.OPEN,
+                  AlertStatus.ACKNOWLEDGED,
+                );
+                assertTransition(
+                  "alert",
+                  AlertStatus.ACKNOWLEDGED,
+                  AlertStatus.RESOLVED,
+                );
+              } else {
+                assertTransition(
+                  "alert",
+                  alert.status,
+                  AlertStatus.RESOLVED,
+                );
+              }
             }
             await tx.alert.updateMany({
               where: {

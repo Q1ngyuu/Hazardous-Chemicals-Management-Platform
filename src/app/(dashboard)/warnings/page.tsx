@@ -29,6 +29,7 @@ import {
   WarningLevel,
 } from "@/generated/prisma/client";
 import { requirePermission } from "@/lib/auth";
+import { canTransition } from "@/lib/domain/state-machine";
 import { getRemainingDays } from "@/lib/domain/warning";
 import { prisma } from "@/lib/prisma";
 import {
@@ -293,11 +294,20 @@ export default async function WarningsPage({
                 );
                 const isL3 = alert.level === WarningLevel.L3;
                 const canAcknowledge =
-                  canManage && alert.status === AlertStatus.OPEN;
+                  canManage &&
+                  canTransition(
+                    "alert",
+                    alert.status,
+                    AlertStatus.ACKNOWLEDGED,
+                  );
                 const canResolve =
                   canManage &&
                   !isL3 &&
-                  alert.status !== AlertStatus.RESOLVED;
+                  canTransition(
+                    "alert",
+                    alert.status,
+                    AlertStatus.RESOLVED,
+                  );
                 const activeWaste = alert.batch.wasteRecords.find(
                   (waste) => waste.status !== "DISPOSED",
                 );

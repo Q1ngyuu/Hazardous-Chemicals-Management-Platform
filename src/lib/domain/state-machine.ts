@@ -67,10 +67,7 @@ export const STATE_TRANSITIONS = {
     [WasteStatus.DISPOSED]: [],
   },
   alert: {
-    [AlertStatus.OPEN]: [
-      AlertStatus.ACKNOWLEDGED,
-      AlertStatus.RESOLVED,
-    ],
+    [AlertStatus.OPEN]: [AlertStatus.ACKNOWLEDGED],
     [AlertStatus.ACKNOWLEDGED]: [AlertStatus.RESOLVED],
     [AlertStatus.RESOLVED]: [],
   },

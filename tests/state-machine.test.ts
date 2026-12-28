@@ -113,6 +113,13 @@ describe("集中式状态机", () => {
       ),
     ).toBe(true);
     expect(
+      canTransition(
+        "alert",
+        AlertStatus.OPEN,
+        AlertStatus.RESOLVED,
+      ),
+    ).toBe(false);
+    expect(
       canTransition("alert", AlertStatus.RESOLVED, AlertStatus.OPEN),
     ).toBe(false);
   });
