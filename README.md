@@ -15,7 +15,7 @@
 
 项目以**全生命周期状态机**串联业务环节，以**批次级保质期分级预警**控制风险，以**分类分级 RBAC**约束操作行为，目标是实现“来源可循、使用可见、去向可溯、状态可控”。
 
-> 当前阶段：工程骨架、数据库模型与演示数据、登录认证、RBAC 后台管理、领用申请与动态多级审批、库存台账、废液、预警、报表等主要业务模块已完成并可端到端运行；化学品目录支持分类分级筛选、详情与停用保护，批次库存已建立每次出入库均有流水的库存台账，预警按 Asia/Shanghai 自然日分级并自动锁定过期批次，领用申请已支持额度校验、当日序号、审批留痕、确认领用、使用登记与余量回库闭环；废液登记已支持来源关联、暂存/移交/处置流转与过期批次报废闭环。
+> 当前阶段：工程骨架、数据库模型与演示数据、登录认证、RBAC 后台管理、领用申请与动态多级审批、库存台账、废液、预警、报表等主要业务模块已完成并可端到端运行；化学品目录支持分类分级筛选、详情与停用保护，批次库存已建立每次出入库均有流水的库存台账，预警按 Asia/Shanghai 自然日分级并自动锁定过期批次，领用申请已支持额度校验、当日序号、审批留痕、确认领用、使用登记与余量回库闭环；废液登记已支持来源关联、暂存/移交/处置流转与过期批次报废闭环；状态流转已集中到统一状态机，关键写操作统一通过审计服务落库。
 
 ## 核心设计
 
@@ -191,6 +191,15 @@
 - `/warnings` 的 L3 条目提供“报废处置”入口，安全员/管理员可创建或继续处理关联报废记录；记录 `DISPOSED` 时在同一事务中将过期批次置为 `DISPOSED`、可用量置 0、写入负数 `SCRAP` 流水并将该批次未解决/已确认预警置为 `RESOLVED`。非过期批次不自动改变批次状态。
 - 申请详情与批次详情展示关联废液记录，形成“领用—使用—废液—处置”追溯。
 
+## 状态机集中化与审计日志体系（已实现）
+
+- `src/lib/domain/state-machine.ts` 集中定义领用、批次、废液与预警状态表，并提供 `canTransition(entity, from, to)` 与 `assertTransition()`；所有业务状态变更由服务层调用状态机校验。
+- 领用单包含动态审批链所需的待审批状态间流转及 `PENDING_ADMIN`；批次覆盖库存、锁定、耗尽与报废通路；废液严格按 `GENERATED → TEMP_STORED → HANDED_OVER → DISPOSED`；预警覆盖确认与解决。
+- `src/lib/services/audit.service.ts` 提供 `writeAudit(tx, { userId, userName, role, module, action, targetType, targetId, detail })` 与 `AUDIT_ACTIONS` 常量；化学品、批次、领用、审批、领用出库、使用登记、废液、预警、用户、权限与规则变更均统一调用。
+- `/audit-logs` 仅管理员/安全员可访问，支持按时间、模块、操作、操作人筛选与分页，展示完整操作详情，页面只读、不提供修改或删除入口；安全员默认拥有 `audit:read`。
+- 申请详情页“全流程时间线”合并提交、审批记录、库存流水、使用记录、废液记录与相关审计事件。
+- 抽取共享校验：`isExpired()`、额度服务 `getMonthlyUsedQuantity()` / `assertQuotaForRequest()`、`canConfirmIssue()` / `canRegisterUsage()` / `canViewAllWaste()` / `canViewWasteRecord()`，减少页面与动作重复实现。
+
 ## 目录结构
 
 ```text
@@ -224,7 +233,7 @@
 │  │  │  │  └─ [id]/                  # 废液详情与状态推进
 │  │  │  ├─ warnings/                 # 过期预警
 │  │  │  ├─ reports/                  # 统计报表
-│  │  │  ├─ audit-logs/               # 审计日志
+│  │  │  ├─ audit-logs/               # 审计日志（筛选/分页/只读详情）
 │  │  │  └─ admin/
 │  │  │     ├─ page.tsx               # 后台管理入口
 │  │  │     ├─ users/                 # 用户管理
@@ -248,22 +257,25 @@
 │  │  ├─ auth.ts                      # 当前用户与服务端鉴权封装
 │  │  ├─ prisma.ts                    # Prisma Client 单例
 │  │  ├─ rbac.ts                      # 权限码、权限判定与等级维度函数
-│  │  ├─ audit.ts                     # 审计日志写入辅助
+│  │  ├─ audit.ts                     # 审计请求 IP 辅助
 │  │  ├─ role-labels.ts               # 角色中文名
 │  │  ├─ hazard-labels.ts             # 危化品等级中文名
 │  │  ├─ status-labels.ts             # 业务状态中文名
 │  │  ├─ waste-labels.ts              # 废液类别与报废类别
 │  │  ├─ validators/chemical.ts       # 化学品表单 Zod 校验
-│  │  ├─ domain/lifecycle.ts          # 领用与批次状态机
-│  │  ├─ domain/warning.ts            # Asia/Shanghai 自然日与 L1/L2/L3 计算
+│  │  ├─ domain/state-machine.ts      # 领用/批次/废液/预警集中状态机
+│  │  ├─ domain/lifecycle.ts          # 领用审批链与批次回库状态辅助
+│  │  ├─ domain/warning.ts            # Asia/Shanghai 自然日、过期判断与 L1/L2/L3
 │  │  ├─ domain/quota.ts              # 默认额度与 QuotaRule 解析
-│  │  ├─ domain/waste.ts              # 废液顺序流转状态机
+│  │  ├─ domain/waste.ts              # 废液状态机兼容导出
 │  │  └─ services/
 │  │     ├─ requisition.ts            # 领用、撤回、审批、出库、使用回库服务
 │  │     ├─ requisition-query.service.ts # 领用表单、列表与详情查询
 │  │     ├─ batch.service.ts          # 批次入库、查询、流水与库存调整
-│  │     ├─ warning.service.ts        # 预警同步、去重与 L3 批次锁定
+│  │     ├─ warning.service.ts        # 预警同步、处理与 L3 批次锁定
 │  │     ├─ waste.service.ts          # 废液登记、流转与过期批次报废
+│  │     ├─ audit.service.ts          # 统一审计写入与动作常量
+│  │     ├─ quota.service.ts          # 月度额度查询与额度校验
 │  │     ├─ chemical.service.ts       # 化学品选项与编辑数据
 │  │     └─ business-error.ts         # 业务错误类型
 │  └─ types/next-auth.d.ts            # Auth.js 类型扩展
@@ -271,7 +283,7 @@
 │  ├─ schema.prisma                   # 14 张业务表与 10 个枚举
 │  ├─ seed.ts                         # 可重复执行演示数据
 │  └─ migrations/                     # Prisma 迁移（含 sessionVersion、Alert 唯一约束、PENDING_ADMIN、Waste 创建者/接收人）
-├─ tests/                             # Vitest 测试（健康检查、状态机、化学品校验、预警边界、额度默认值、废液流转）
+├─ tests/                             # Vitest 测试（健康检查、集中状态机、领用/废液流转、化学品校验、预警边界、额度默认值）
 ├─ docs/                              # 项目文档
 ├─ docker-compose.yml                 # 可选 PostgreSQL 部署
 ├─ prisma7.config.ts                  # Prisma 7 配置
@@ -295,8 +307,9 @@
 - 停用化学品前检查是否仍有可用/待处置批次；停用后禁止新建该化学品的批次与领用；
 - 审批动作使用条件更新防止重复审批，审批人不能审批本人申请，驳回必须填写原因，审批动作与并发冲突写审计日志；
 - 审批链显式包含管理员时使用 `PENDING_ADMIN`；管理员默认仅查看，不能替代教师/安全员审批；
-- 领用审批、库存变更、废液处置等关键写操作记录审计日志；
-- 所有状态流转集中定义，业务服务负责校验与执行；
+- 领用审批、库存变更、废液处置等关键写操作统一通过 `writeAudit()` 记录审计日志；
+- 所有状态流转集中定义于 `state-machine.ts`，业务服务必须通过 `canTransition()` / `assertTransition()` 校验；
+- `/audit-logs` 仅管理员与安全员可读，安全员默认具备 `audit:read`；页面只读，不提供修改或删除入口；
 - 服务端鉴权覆盖每个 Server Action 与 Route Handler 入口。
 
 ## 环境变量
@@ -390,6 +403,8 @@ npm run dev
 - [x] 多级审批与审批留痕：按角色/状态过滤待办、条件更新防并发、驳回原因必填、审批时间线、管理员显式审批步骤与只读默认
 - [x] 确认领用、库存扣减与使用登记回库：详情页领用/使用表单、库存不足与过期拦截、并发重复拦截、余量回库与批次恢复、`/usage` 筛选
 - [x] 废液回收与过期批次处置：`/waste` 筛选、`/waste/new` 自动带出、顺序状态流转、报废入口与 `SCRAP`/预警关闭、申请与批次追溯
+- [x] 状态机集中化与审计日志体系：统一状态机、`writeAudit` 服务、审计日志筛选/分页、全流程时间线、共享过期/额度/角色校验
+- [x] 集中状态机单元测试（4 个用例）
 - [x] 废液状态机单元测试（4 个用例）
 - [x] 默认额度解析单元测试（2 个用例）
 - [ ] 完整权限与业务端到端自动化测试脚本入库
@@ -411,6 +426,7 @@ npm run dev
 | 2026-12-24 | 完成多级审批与审批留痕：按角色/状态过滤待办、条件更新防并发、驳回原因必填、审批时间线、管理员显式 `PENDING_ADMIN` 审批步骤与默认只读、`useActionState` 错误提示 | `872a479` |
 | 2026-12-27 | 完成确认领用与使用登记回库闭环：详情页领用/使用表单、Serializable 事务二次校验、库存扣减与批次耗尽、`REQUISITION_OUT`/`RETURN` 流水、整单退回原因、过期批次回库锁定、并发重复防护、`/usage` 筛选 | `0cffd40` |
 | 2026-12-27 | 完成废液回收与过期批次处置：`/waste` 筛选、`/waste/new` 来源自动带出、`WF` 当日编号、顺序状态流转与权限、L3 报废入口、批次 `DISPOSED`/`SCRAP`/预警关闭、申请与批次追溯 | `7c53dd8` |
+| 2026-12-28 | 完成状态机集中化与审计日志体系：统一状态机、`writeAudit` 服务与动作常量、审计日志筛选/分页/只读详情、全流程时间线、共享过期/额度/角色校验、安全员 `audit:read` | `fd17179` |
 
 ## 文档与参考
 
