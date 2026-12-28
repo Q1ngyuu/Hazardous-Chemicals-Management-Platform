@@ -194,7 +194,7 @@
 ## 状态机集中化与审计日志体系（已实现）
 
 - `src/lib/domain/state-machine.ts` 集中定义领用、批次、废液与预警状态表，并提供 `canTransition(entity, from, to)` 与 `assertTransition()`；所有业务状态变更由服务层调用状态机校验。
-- 领用单包含动态审批链所需的待审批状态间流转及 `PENDING_ADMIN`；批次覆盖库存、锁定、耗尽与报废通路；废液严格按 `GENERATED → TEMP_STORED → HANDED_OVER → DISPOSED`；预警覆盖确认与解决。
+- 领用单包含动态审批链所需的待审批状态间流转及 `PENDING_ADMIN`；批次覆盖库存、锁定、耗尽与报废通路；废液严格按 `GENERATED → TEMP_STORED → HANDED_OVER → DISPOSED`；预警严格按 `OPEN → ACKNOWLEDGED → RESOLVED`。
 - `src/lib/services/audit.service.ts` 提供 `writeAudit(tx, { userId, userName, role, module, action, targetType, targetId, detail })` 与 `AUDIT_ACTIONS` 常量；化学品、批次、领用、审批、领用出库、使用登记、废液、预警、用户、权限与规则变更均统一调用。
 - `/audit-logs` 仅管理员/安全员可访问，支持按时间、模块、操作、操作人筛选与分页，展示完整操作详情，页面只读、不提供修改或删除入口；安全员默认拥有 `audit:read`。
 - 申请详情页“全流程时间线”合并提交、审批记录、库存流水、使用记录、废液记录与相关审计事件。
@@ -427,6 +427,7 @@ npm run dev
 | 2026-12-27 | 完成确认领用与使用登记回库闭环：详情页领用/使用表单、Serializable 事务二次校验、库存扣减与批次耗尽、`REQUISITION_OUT`/`RETURN` 流水、整单退回原因、过期批次回库锁定、并发重复防护、`/usage` 筛选 | `0cffd40` |
 | 2026-12-27 | 完成废液回收与过期批次处置：`/waste` 筛选、`/waste/new` 来源自动带出、`WF` 当日编号、顺序状态流转与权限、L3 报废入口、批次 `DISPOSED`/`SCRAP`/预警关闭、申请与批次追溯 | `7c53dd8` |
 | 2026-12-28 | 完成状态机集中化与审计日志体系：统一状态机、`writeAudit` 服务与动作常量、审计日志筛选/分页/只读详情、全流程时间线、共享过期/额度/角色校验、安全员 `audit:read` | `fd17179` |
+| 2026-12-28 | 强化预警状态链：OPEN 必须先确认再解决；报废处置对 OPEN/ACKNOWLEDGED 预警按顺序校验后关闭 | `6032745` |
 
 ## 文档与参考
 
