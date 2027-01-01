@@ -32,6 +32,7 @@ export const AUDIT_ACTIONS = {
   PERMISSION_UPDATE: "更新角色权限",
   APPROVAL_RULE_UPDATE: "更新审批链",
   QUOTA_RULE_UPDATE: "更新额度规则",
+  REPORT_EXPORT: "导出报表",
 } as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[keyof typeof AUDIT_ACTIONS];
