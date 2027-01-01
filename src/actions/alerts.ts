@@ -6,16 +6,11 @@ import { z } from "zod";
 
 import { getAuditIp } from "@/lib/audit";
 import { requirePermission } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
 import { PERMISSIONS } from "@/lib/rbac";
-import {
-  AUDIT_ACTIONS,
-  writeAudit,
-} from "@/lib/services/audit.service";
 import { BusinessError } from "@/lib/services/business-error";
 import {
   handleAlert,
-  syncWarnings,
+  runWarningSync,
 } from "@/lib/services/warning.service";
 
 const handleSchema = z.enum(["ACK", "RESOLVE"]);
@@ -61,29 +56,27 @@ export async function handleAlertAction(formData: FormData): Promise<void> {
   redirect("/warnings?message=handled");
 }
 
-export async function syncWarningsAction(): Promise<void> {
+export async function syncWarningsAction(formData: FormData): Promise<void> {
   const actor = await requirePermission(PERMISSIONS.WARNING_MANAGE);
-  const result = await syncWarnings();
-  const ip = await getAuditIp();
-
-  await prisma.$transaction(async (tx) => {
-    await writeAudit(tx, {
-      userId: actor.id,
-      userName: actor.name,
-      role: actor.role,
-      module: "Warning",
-      action: AUDIT_ACTIONS.ALERT_SYNC,
-      targetType: "Alert",
-      targetId: "batch",
-      detail: result,
-      ip,
-    });
+  const returnTo =
+    formData.get("returnTo") === "dashboard" ? "dashboard" : "warnings";
+  const result = await runWarningSync({
+    actor,
+    source: "manual",
+    ip: await getAuditIp(),
   });
 
   revalidatePath("/warnings");
   revalidatePath("/batches");
   revalidatePath("/dashboard");
+  const params = new URLSearchParams({
+    message: "synced",
+    scanned: String(result.scanned),
+    created: String(result.created),
+    updated: String(result.updated),
+    locked: String(result.locked),
+  });
   redirect(
-    `/warnings?message=synced&created=${result.created}&locked=${result.locked}`,
+    `${returnTo === "dashboard" ? "/dashboard" : "/warnings"}?${params.toString()}`,
   );
 }

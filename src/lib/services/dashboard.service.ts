@@ -12,6 +12,10 @@ import {
   listApprovalTodos,
   type ApprovalTodoItem,
 } from "@/lib/services/requisition-query.service";
+import {
+  getLatestWarningScan,
+  type WarningScanSummary,
+} from "@/lib/services/warning.service";
 
 export type DashboardUser = {
   id: string;
@@ -120,6 +124,7 @@ export type SafetyDashboardData = {
   todos: ApprovalTodoItem[];
   pendingWaste: DashboardWasteItem[];
   expiredBatches: DashboardBatchItem[];
+  lastWarningScan: WarningScanSummary | null;
 };
 
 export type AdminDashboardData = {
@@ -132,6 +137,7 @@ export type AdminDashboardData = {
     todayOperations: number;
   };
   recentAuditLogs: DashboardAuditItem[];
+  lastWarningScan: WarningScanSummary | null;
 };
 
 export type DashboardData =
@@ -360,8 +366,15 @@ async function getTeacherDashboard(
 async function getSafetyDashboard(
   user: DashboardUser,
 ): Promise<SafetyDashboardData> {
-  const [todos, alertCounts, pendingWasteCount, expiredCount, pendingWaste, expiredBatches] =
-    await Promise.all([
+  const [
+    todos,
+    alertCounts,
+    pendingWasteCount,
+    expiredCount,
+    pendingWaste,
+    expiredBatches,
+    lastWarningScan,
+  ] = await Promise.all([
       listApprovalTodos({ id: user.id, role: Role.SAFETY_OFFICER }),
       prisma.alert.groupBy({
         by: ["level"],
@@ -402,6 +415,7 @@ async function getSafetyDashboard(
           chemical: { select: { name: true } },
         },
       }),
+      getLatestWarningScan(),
     ]);
 
   const countFor = (level: "L1" | "L2" | "L3") =>
@@ -440,6 +454,7 @@ async function getSafetyDashboard(
       availableQuantity: batch.availableQuantity.toFixed(3),
       unit: batch.unit,
     })),
+    lastWarningScan,
   };
 }
 
@@ -452,6 +467,7 @@ async function getAdminDashboard(): Promise<AdminDashboardData> {
     openAlerts,
     todayOperations,
     recentAuditLogs,
+    lastWarningScan,
   ] = await Promise.all([
     prisma.user.count(),
     prisma.chemical.count(),
@@ -476,6 +492,7 @@ async function getAdminDashboard(): Promise<AdminDashboardData> {
         createdAt: true,
       },
     }),
+    getLatestWarningScan(),
   ]);
 
   return {
@@ -488,6 +505,7 @@ async function getAdminDashboard(): Promise<AdminDashboardData> {
       todayOperations,
     },
     recentAuditLogs,
+    lastWarningScan,
   };
 }
 

@@ -38,7 +38,7 @@ export const AUDIT_ACTIONS = {
 export type AuditAction = (typeof AUDIT_ACTIONS)[keyof typeof AUDIT_ACTIONS];
 
 export type WriteAuditInput = {
-  userId: string;
+  userId: string | null;
   userName: string;
   role: Role;
   module: string;
@@ -55,7 +55,7 @@ export async function writeAudit(
 ): Promise<void> {
   await tx.auditLog.create({
     data: {
-      userId: input.userId,
+      userId: input.userId ?? null,
       userName: input.userName,
       role: input.role,
       module: input.module,

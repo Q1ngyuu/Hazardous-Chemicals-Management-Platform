@@ -615,12 +615,12 @@ const batchSeeds: BatchSeed[] = [
   {
     batchNo: "B-NA2CO3-02",
     chemicalCode: "C-NA2CO3",
-    expiryInDays: 3,
+    expiryInDays: 60,
     initialQuantity: "4.000",
     availableQuantity: "4.000",
     storageLocation: "试剂柜 A-3",
     status: BatchStatus.IN_STOCK,
-    remark: "L2 临近过期",
+    remark: "正常库存",
   },
   {
     batchNo: "B-H2SO4-01",
@@ -635,12 +635,12 @@ const batchSeeds: BatchSeed[] = [
   {
     batchNo: "B-H2SO4-02",
     chemicalCode: "C-H2SO4",
-    expiryInDays: 15,
+    expiryInDays: 60,
     initialQuantity: "3.000",
     availableQuantity: "3.000",
     storageLocation: "腐蚀性试剂柜 B-1",
     status: BatchStatus.IN_STOCK,
-    remark: "L1 临期，建议优先使用",
+    remark: "正常库存",
   },
   {
     batchNo: "B-KMNO4-01",
@@ -675,12 +675,12 @@ const batchSeeds: BatchSeed[] = [
   {
     batchNo: "B-ACETONE-02",
     chemicalCode: "C-ACETONE",
-    expiryInDays: 25,
+    expiryInDays: 60,
     initialQuantity: "10.000",
     availableQuantity: "10.000",
     storageLocation: "易燃试剂柜 A-4",
     status: BatchStatus.IN_STOCK,
-    remark: "L1 临期，建议优先使用",
+    remark: "正常库存",
   },
   {
     batchNo: "B-KCN-01",
@@ -715,12 +715,12 @@ const batchSeeds: BatchSeed[] = [
   {
     batchNo: "B-NAN3-02",
     chemicalCode: "C-NAN3",
-    expiryInDays: 2,
+    expiryInDays: 60,
     initialQuantity: "20.000",
     availableQuantity: "20.000",
     storageLocation: "剧毒品专柜 C-2",
     status: BatchStatus.IN_STOCK,
-    remark: "L2 临近过期",
+    remark: "正常库存",
   },
   {
     batchNo: "B-AS2O3-01",
@@ -735,12 +735,12 @@ const batchSeeds: BatchSeed[] = [
   {
     batchNo: "B-AS2O3-02",
     chemicalCode: "C-AS2O3",
-    expiryInDays: 18,
+    expiryInDays: 60,
     initialQuantity: "30.000",
     availableQuantity: "30.000",
     storageLocation: "剧毒品专柜 C-3",
     status: BatchStatus.IN_STOCK,
-    remark: "L1 临期，建议优先使用",
+    remark: "正常库存",
   },
 ];
 
@@ -756,18 +756,6 @@ const requisitionSeeds: RequisitionSeed[] = [
     status: RequisitionStatus.PENDING_TEACHER,
     currentStep: 1,
     createdDaysAgo: 2,
-  },
-  {
-    requisitionNo: "RQ-2026-002",
-    chemicalCode: "C-NA2CO3",
-    batchNo: "B-NA2CO3-02",
-    quantity: "1.000",
-    purpose: "配制碳酸钠标准溶液",
-    projectName: "无机化学实验",
-    expectedReturnInDays: 5,
-    status: RequisitionStatus.PENDING_TEACHER,
-    currentStep: 1,
-    createdDaysAgo: 1,
   },
   {
     requisitionNo: "RQ-2026-003",
@@ -1132,6 +1120,10 @@ async function main() {
     });
   }
 
+  await prisma.requisition.deleteMany({
+    where: { requisitionNo: "RQ-2026-002" },
+  });
+
   const requisitionMap = new Map<string, SeedRequisition>();
   for (const seed of requisitionSeeds) {
     const chemical = getOrThrow(chemicalMap, seed.chemicalCode, "化学品");
@@ -1342,6 +1334,98 @@ async function main() {
   });
   wasteIdByNo.set("WF-2026-002", waste2.id);
 
+  const waste3 = await prisma.wasteRecord.upsert({
+    where: { wasteNo: "WF-2026-003" },
+    update: {
+      requisitionId: null,
+      batchId: getOrThrow(batchIdByNo, "B-AS2O3-01", "批次"),
+      chemicalName: "含砷实验废液",
+      category: "无机废液",
+      quantity: "0.800",
+      unit: "L",
+      container: "废液桶 2L",
+      generationDate: daysAgo(0.5),
+      storageLocation: null,
+      status: WasteStatus.GENERATED,
+      handoverDate: null,
+      disposalCompany: null,
+      receiver: null,
+      disposalMethod: null,
+      disposedAt: null,
+      handlerId: safety.id,
+      createdById: safety.id,
+      remark: "已收集，待转移至暂存柜",
+      createdAt: daysAgo(0.5),
+    },
+    create: {
+      wasteNo: "WF-2026-003",
+      requisitionId: null,
+      batchId: getOrThrow(batchIdByNo, "B-AS2O3-01", "批次"),
+      chemicalName: "含砷实验废液",
+      category: "无机废液",
+      quantity: "0.800",
+      unit: "L",
+      container: "废液桶 2L",
+      generationDate: daysAgo(0.5),
+      status: WasteStatus.GENERATED,
+      handlerId: safety.id,
+      createdById: safety.id,
+      remark: "已收集，待转移至暂存柜",
+      createdAt: daysAgo(0.5),
+    },
+    select: { id: true },
+  });
+  wasteIdByNo.set("WF-2026-003", waste3.id);
+
+  const waste4 = await prisma.wasteRecord.upsert({
+    where: { wasteNo: "WF-2026-004" },
+    update: {
+      requisitionId: null,
+      batchId: null,
+      chemicalName: "废活性炭",
+      category: "废固",
+      quantity: "3.000",
+      unit: "kg",
+      container: "危废袋",
+      generationDate: daysAgo(15),
+      storageLocation: "危废暂存间",
+      status: WasteStatus.DISPOSED,
+      handoverDate: daysAgo(8),
+      disposalCompany: "演示环保科技有限公司",
+      receiver: "演示环保科技有限公司 接收人",
+      disposalMethod: "焚烧处置",
+      disposedAt: daysAgo(2),
+      handlerId: safety.id,
+      createdById: safety.id,
+      remark: "已完成处置",
+      createdAt: daysAgo(15),
+    },
+    create: {
+      wasteNo: "WF-2026-004",
+      requisitionId: null,
+      batchId: null,
+      chemicalName: "废活性炭",
+      category: "废固",
+      quantity: "3.000",
+      unit: "kg",
+      container: "危废袋",
+      generationDate: daysAgo(15),
+      storageLocation: "危废暂存间",
+      status: WasteStatus.DISPOSED,
+      handoverDate: daysAgo(8),
+      disposalCompany: "演示环保科技有限公司",
+      receiver: "演示环保科技有限公司 接收人",
+      disposalMethod: "焚烧处置",
+      disposedAt: daysAgo(2),
+      handlerId: safety.id,
+      createdById: safety.id,
+      remark: "已完成处置",
+      createdAt: daysAgo(15),
+    },
+    select: { id: true },
+  });
+  wasteIdByNo.set("WF-2026-004", waste4.id);
+
   const alertIdByBatchNo = new Map<string, string>();
   for (const seed of batchSeeds) {
     const chemical = getOrThrow(chemicalMap, seed.chemicalCode, "化学品");
@@ -1380,6 +1464,13 @@ async function main() {
     });
     alertIdByBatchNo.set(seed.batchNo, alertId);
   }
+
+  await prisma.alert.deleteMany({
+    where: {
+      batchId: { in: [...batchIdByNo.values()] },
+      id: { notIn: [...alertIdByBatchNo.values()] },
+    },
+  });
 
   const requisitionForIssue = getOrThrow(
     requisitionMap,
@@ -1433,6 +1524,8 @@ async function main() {
     "预警",
   );
   const waste2Id = getOrThrow(wasteIdByNo, "WF-2026-002", "废液记录");
+  const waste3Id = getOrThrow(wasteIdByNo, "WF-2026-003", "废液记录");
+  const waste4Id = getOrThrow(wasteIdByNo, "WF-2026-004", "废液记录");
 
   auditSeeds.push(
     {
@@ -1589,6 +1682,50 @@ async function main() {
         disposalCompany: "演示环保科技有限公司",
       },
       createdDaysAgo: 3,
+    },
+    {
+      id: "seed-audit-012",
+      actorUsername: "safety01",
+      module: "Waste",
+      action: "废液登记",
+      targetType: "WasteRecord",
+      targetId: waste3Id,
+      detail: {
+        wasteNo: "WF-2026-003",
+        chemicalName: "含砷实验废液",
+        category: "无机废液",
+      },
+      createdDaysAgo: 0.5,
+    },
+    {
+      id: "seed-audit-013",
+      actorUsername: "safety01",
+      module: "Waste",
+      action: "废液处置",
+      targetType: "WasteRecord",
+      targetId: waste4Id,
+      detail: {
+        wasteNo: "WF-2026-004",
+        quantity: "3.000",
+        disposalMethod: "焚烧处置",
+      },
+      createdDaysAgo: 2,
+    },
+    {
+      id: "seed-audit-014",
+      actorUsername: "safety01",
+      module: "Warning",
+      action: "同步预警",
+      targetType: "Alert",
+      targetId: "batch",
+      detail: {
+        scanned: 17,
+        created: 3,
+        updated: 0,
+        locked: 1,
+        source: "seed",
+      },
+      createdDaysAgo: 0.1,
     },
   );
 

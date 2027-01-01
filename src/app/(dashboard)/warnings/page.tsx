@@ -37,6 +37,10 @@ import {
   PERMISSIONS,
 } from "@/lib/rbac";
 import {
+  getLatestWarningScan,
+} from "@/lib/services/warning.service";
+import { getWarningSyncFlash } from "@/lib/warning-sync-flash";
+import {
   ALERT_STATUS_LABELS,
   BATCH_STATUS_LABELS,
   WARNING_LEVEL_LABELS,
@@ -56,24 +60,15 @@ const LEVELS = [
 function getFlash(params: {
   message?: string;
   error?: string;
+  scanned?: string;
   created?: string;
+  updated?: string;
   locked?: string;
 }): { tone: "success" | "error"; text: string } | null {
   if (params.message === "handled") {
     return { tone: "success", text: "预警处理已保存" };
   }
-  if (params.message === "synced") {
-    return {
-      tone: "success",
-      text: `预警同步完成：新增 ${params.created ?? "0"} 条，锁定 ${
-        params.locked ?? "0"
-      } 个批次`,
-    };
-  }
-  if (params.error) {
-    return { tone: "error", text: params.error };
-  }
-  return null;
+  return getWarningSyncFlash(params);
 }
 
 function levelVariant(level: WarningLevel) {
@@ -96,7 +91,9 @@ export default async function WarningsPage({
     status?: string;
     message?: string;
     error?: string;
+    scanned?: string;
     created?: string;
+    updated?: string;
     locked?: string;
   }>;
 }) {
@@ -104,6 +101,7 @@ export default async function WarningsPage({
   const params = await searchParams;
   const flash = getFlash(params);
   const canManage = await hasPermission(user, PERMISSIONS.WARNING_MANAGE);
+  const latestScan = await getLatestWarningScan();
 
   const selectedLevel = LEVELS.includes(params.level as WarningLevel)
     ? (params.level as WarningLevel)
@@ -169,9 +167,16 @@ export default async function WarningsPage({
           <p className="mt-1 text-sm text-muted-foreground">
             按 Asia/Shanghai 自然日计算剩余天数：L1 为临界期提示，L2 为临近过期预警，L3 为过期锁定。预警级别仅由数据计算得出。
           </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            最近扫描：
+            {latestScan
+              ? `${format(latestScan.at, "yyyy-MM-dd HH:mm")}（${latestScan.userName}）· 扫描 ${latestScan.result.scanned} 个批次，新增 ${latestScan.result.created} 条，更新 ${latestScan.result.updated} 条，锁定 ${latestScan.result.locked} 个批次`
+              : "暂无扫描记录"}
+          </p>
         </div>
         {canManage ? (
           <form action={syncWarningsAction}>
+            <input type="hidden" name="returnTo" value="warnings" />
             <Button type="submit">
               <RefreshCw className="size-4" />
               立即同步预警
@@ -203,7 +208,7 @@ export default async function WarningsPage({
             预警筛选
           </CardTitle>
           <CardDescription>
-            按等级与处理状态筛选；同步操作只会补充缺失的当前级别预警，不会重置已处理记录。
+            按等级与处理状态筛选；同步操作会补充缺失的当前级别预警、更新提示文案，不会重置已处理记录。
           </CardDescription>
         </CardHeader>
         <CardContent>

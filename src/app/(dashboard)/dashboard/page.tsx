@@ -12,6 +12,7 @@ import {
   Package,
   PackageCheck,
   Recycle,
+  RefreshCw,
   ScrollText,
   Settings,
   ShieldAlert,
@@ -22,7 +23,10 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
+import { syncWarningsAction } from "@/actions/alerts";
+import { ActionToast } from "@/components/shared/action-toast";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -47,7 +51,9 @@ import {
   type StudentDashboardData,
   type TeacherDashboardData,
 } from "@/lib/services/dashboard.service";
+import type { WarningScanSummary } from "@/lib/services/warning.service";
 import { cn } from "@/lib/utils";
+import { getWarningSyncFlash } from "@/lib/warning-sync-flash";
 
 export const metadata: Metadata = {
   title: "工作台 | 实验室危险化学品管理平台",
@@ -242,6 +248,58 @@ function SectionCard({
         </div>
       </CardHeader>
       <CardContent>{children}</CardContent>
+    </Card>
+  );
+}
+
+function WarningScanPanel({
+  lastScan,
+}: {
+  lastScan: WarningScanSummary | null;
+}) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <RefreshCw className="size-4" />
+          预警扫描
+        </CardTitle>
+        <CardDescription>
+          调用与预警页相同的同步服务，补齐当前级别预警、更新提示文案并锁定过期批次。
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-wrap items-center justify-between gap-4">
+        <div className="space-y-1 text-sm">
+          <p>
+            最近扫描：
+            {lastScan
+              ? format(lastScan.at, "yyyy-MM-dd HH:mm")
+              : "暂无扫描记录"}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {lastScan
+              ? `${lastScan.userName} · ${
+                  lastScan.source === "cron"
+                    ? "定时任务"
+                    : lastScan.source === "seed"
+                      ? "演示数据"
+                      : "手动触发"
+                } · 扫描 ${lastScan.result.scanned} 个批次，新增 ${
+                  lastScan.result.created
+                } 条，更新 ${lastScan.result.updated} 条，锁定 ${
+                  lastScan.result.locked
+                } 个批次`
+              : "点击右侧按钮立即执行，或等待本地定时任务调用扫描接口。"}
+          </p>
+        </div>
+        <form action={syncWarningsAction}>
+          <input type="hidden" name="returnTo" value="dashboard" />
+          <Button type="submit">
+            <RefreshCw className="size-4" />
+            立即扫描
+          </Button>
+        </form>
+      </CardContent>
     </Card>
   );
 }
@@ -622,6 +680,8 @@ function SafetyDashboard({
         />
       </div>
 
+      <WarningScanPanel lastScan={data.lastWarningScan} />
+
       <div className="grid gap-4 sm:grid-cols-3">
         <StatCard
           href="/warnings?status=OPEN&level=L1"
@@ -824,6 +884,8 @@ function AdminDashboard({
         />
       </div>
 
+      <WarningScanPanel lastScan={data.lastWarningScan} />
+
       <div className="grid gap-6 xl:grid-cols-2">
         <SectionCard
           title="最近审计日志"
@@ -868,8 +930,21 @@ function AdminDashboard({
   );
 }
 
-export default async function DashboardPage() {
+export default async function DashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<{
+    message?: string;
+    error?: string;
+    scanned?: string;
+    created?: string;
+    updated?: string;
+    locked?: string;
+  }>;
+}) {
   const user = await requireUser();
+  const params = await searchParams;
+  const flash = getWarningSyncFlash(params);
   const [data, permissionCodes] = await Promise.all([
     getDashboardData(user),
     getUserPermissionCodes(user.role),
@@ -885,6 +960,14 @@ export default async function DashboardPage() {
 
   return (
     <div className="space-y-6">
+      {flash ? (
+        <ActionToast
+          key={`${flash.tone}-${flash.text}`}
+          tone={flash.tone}
+          message={flash.text}
+        />
+      ) : null}
+
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">

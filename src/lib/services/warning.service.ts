@@ -28,7 +28,21 @@ export type AlertActor = {
 export type SyncWarningsResult = {
   scanned: number;
   created: number;
+  updated: number;
   locked: number;
+};
+
+export type WarningSyncActor = {
+  id: string | null;
+  name: string;
+  role: Role;
+};
+
+export type WarningScanSummary = {
+  at: Date;
+  userName: string;
+  source: string | null;
+  result: SyncWarningsResult;
 };
 
 function alertMessage(
@@ -197,10 +211,57 @@ export async function syncWarnings(): Promise<SyncWarningsResult> {
   }
 
   const result = await prisma.$transaction(async (tx) => {
+    const existingAlerts = await tx.alert.findMany({
+      where: {
+        batchId: { in: candidates.map((candidate) => candidate.batchId) },
+        level: { in: candidates.map((candidate) => candidate.level) },
+      },
+      select: {
+        batchId: true,
+        level: true,
+        message: true,
+        status: true,
+      },
+    });
+    const existingByKey = new Map(
+      existingAlerts.map((alert) => [
+        `${alert.batchId}:${alert.level}`,
+        alert,
+      ]),
+    );
+    const newCandidates = candidates.filter(
+      (candidate) =>
+        !existingByKey.has(`${candidate.batchId}:${candidate.level}`),
+    );
+    const updatedCandidates = candidates.filter((candidate) => {
+      const existing = existingByKey.get(
+        `${candidate.batchId}:${candidate.level}`,
+      );
+      return (
+        existing &&
+        existing.status !== AlertStatus.RESOLVED &&
+        existing.message !== candidate.message
+      );
+    });
+
     const created = await tx.alert.createMany({
-      data: candidates,
+      data: newCandidates,
       skipDuplicates: true,
     });
+
+    let updated = 0;
+    for (const candidate of updatedCandidates) {
+      const update = await tx.alert.updateMany({
+        where: {
+          batchId: candidate.batchId,
+          level: candidate.level,
+          status: { not: AlertStatus.RESOLVED },
+          message: { not: candidate.message },
+        },
+        data: { message: candidate.message },
+      });
+      updated += update.count;
+    }
 
     let locked = 0;
     if (l3BatchIds.length > 0) {
@@ -224,12 +285,70 @@ export async function syncWarnings(): Promise<SyncWarningsResult> {
       locked = update.count;
     }
 
-    return { created: created.count, locked };
+    return { created: created.count, updated, locked };
   });
 
   return {
     scanned: batches.length,
     created: result.created,
+    updated: result.updated,
     locked: result.locked,
+  };
+}
+
+export async function runWarningSync(input: {
+  actor: WarningSyncActor;
+  source: "manual" | "cron";
+  ip?: string | null;
+}): Promise<SyncWarningsResult> {
+  const result = await syncWarnings();
+  await prisma.$transaction(async (tx) => {
+    await writeAudit(tx, {
+      userId: input.actor.id,
+      userName: input.actor.name,
+      role: input.actor.role,
+      module: "Warning",
+      action: AUDIT_ACTIONS.ALERT_SYNC,
+      targetType: "Alert",
+      targetId: "batch",
+      detail: { ...result, source: input.source },
+      ip: input.ip ?? null,
+    });
+  });
+  return result;
+}
+
+export async function getLatestWarningScan(): Promise<WarningScanSummary | null> {
+  const log = await prisma.auditLog.findFirst({
+    where: { action: AUDIT_ACTIONS.ALERT_SYNC },
+    orderBy: { createdAt: "desc" },
+    select: {
+      createdAt: true,
+      userName: true,
+      detail: true,
+    },
+  });
+  if (!log) {
+    return null;
+  }
+  const detail =
+    log.detail && typeof log.detail === "object"
+      ? (log.detail as Record<string, unknown>)
+      : {};
+  const numberValue = (value: unknown) => {
+    if (typeof value === "number") return value;
+    if (typeof value === "string") return Number(value) || 0;
+    return 0;
+  };
+  return {
+    at: log.createdAt,
+    userName: log.userName,
+    source: typeof detail.source === "string" ? detail.source : null,
+    result: {
+      scanned: numberValue(detail.scanned),
+      created: numberValue(detail.created),
+      updated: numberValue(detail.updated),
+      locked: numberValue(detail.locked),
+    },
   };
 }
