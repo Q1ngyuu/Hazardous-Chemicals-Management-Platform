@@ -15,7 +15,7 @@
 
 项目以**全生命周期状态机**串联业务环节，以**批次级保质期分级预警**控制风险，以**分类分级 RBAC**约束操作行为，目标是实现“来源可循、使用可见、去向可溯、状态可控”。
 
-> 当前阶段：工程骨架、数据库模型与演示数据、登录认证、RBAC 后台管理、领用申请与动态多级审批、库存台账、废液、预警、报表等主要业务模块已完成并可端到端运行；化学品目录支持分类分级筛选、详情与停用保护，批次库存已建立每次出入库均有流水的库存台账，预警按 Asia/Shanghai 自然日分级并自动锁定过期批次，领用申请已支持额度校验、当日序号、审批留痕、确认领用、使用登记与余量回库闭环；废液登记已支持来源关联、暂存/移交/处置流转与过期批次报废闭环；状态流转已集中到统一状态机，关键写操作统一通过审计服务落库；四类角色登录后进入各自的数据工作台；统计报表支持多维筛选、分 Tab 展示与 CSV 导出；预警支持 CRON_SECRET 保护的定时扫描、工作台立即扫描与最近扫描时间展示；界面已统一侧边栏/顶部栏、语义徽章、表格、确认对话框、加载与错误边界；单元测试、独立测试库集成测试与黑盒测试用例文档已补齐；安全加固已完成入口鉴权、服务层二次校验、会话版本失效、审计日志数据库层只追加与越权安全测试。
+> 当前阶段：工程骨架、数据库模型与演示数据、登录认证、RBAC 后台管理、领用申请与动态多级审批、库存台账、废液、预警、报表等主要业务模块已完成并可端到端运行；化学品目录支持分类分级筛选、详情与停用保护，批次库存已建立每次出入库均有流水的库存台账，预警按 Asia/Shanghai 自然日分级并自动锁定过期批次，领用申请已支持额度校验、当日序号、审批留痕、确认领用、使用登记与余量回库闭环；废液登记已支持来源关联、暂存/移交/处置流转与过期批次报废闭环；状态流转已集中到统一状态机，关键写操作统一通过审计服务落库；四类角色登录后进入各自的数据工作台；统计报表支持多维筛选、分 Tab 展示与 CSV 导出；预警支持 CRON_SECRET 保护的定时扫描、工作台立即扫描与最近扫描时间展示；界面已统一侧边栏/顶部栏、语义徽章、表格、确认对话框、加载与错误边界；单元测试、独立测试库集成测试与黑盒测试用例文档已补齐；安全加固已完成入口鉴权、服务层二次校验、会话版本失效、审计日志数据库层只追加与越权安全测试；部署方面已补齐多阶段 Dockerfile、db+app 的 Compose 配置、本地/生产/Docker 三种启动方式与架构/数据库/状态机/RBAC 设计文档。
 
 ## 核心设计
 
@@ -78,6 +78,19 @@
 
 > 以上账号仅用于本地演示。当前业务模块均已实现基础功能，登录后可通过按角色权限展示的左侧菜单查看。
 
+### 演示数据
+
+`npm run db:seed` 会写入以下可重复使用的演示基线：
+
+- 4 个测试账号、24 个权限码、65 条角色权限；
+- 9 种化学品、18 个批次（含 `IN_STOCK`、`EXHAUSTED`、`EXPIRED_LOCKED`）；
+- 5 条领用申请：待教师审批、待安全员复核、已通过、已领用、已完成；
+- 4 条废液记录：已产生、已暂存、已移交、已处置；
+- 3 条预警：L1 已确认、L2 OPEN、L3 OPEN；
+- 3 条审批规则、12 条角色×等级额度规则，以及用于审计时间线展示的演示审计日志。
+
+种子脚本使用固定 ID/编号并采用幂等方式写入。重复执行会恢复演示账号密码与演示业务数据，但不会修改或删除已有审计日志（审计日志为只追加）；因此生产环境不建议执行演示种子。
+
 ## 功能规划
 
 1. **化学品与批次库存**：化学品分类分级登记、批次入库、库存实时查询与批次台账；
@@ -87,6 +100,39 @@
 5. **废液回收**：废液产生、暂存、移交与处置登记，形成从领用到废弃的闭环；
 6. **安全审计与统计报表**：关键写操作审计日志，按化学品、批次、责任人、时间等维度查询统计；
 7. **用户与权限管理**：账号管理、角色分配、审批规则与基础数据维护。
+
+## 功能模块与角色权限矩阵
+
+下表是**默认角色权限**；运行时以 `RolePermission` 表为准，管理员可在后台调整。`✓` 表示默认允许，`—` 表示默认不允许。
+
+| 模块 / 能力 | 学生 | 教师 | 安全员 | 管理员 |
+|---|:---:|:---:|:---:|:---:|
+| 化学品查看 | ✓ | ✓ | ✓ | ✓ |
+| 化学品管理（新增/编辑/启停） | — | — | ✓ | ✓ |
+| 批次查看 | ✓ | ✓ | ✓ | ✓ |
+| 批次入库 | — | — | ✓ | ✓ |
+| 库存调整 | — | — | — | ✓ |
+| 领用申请提交/撤回 | ✓ | ✓ | ✓ | ✓ |
+| 教师步骤审批 | — | ✓ | — | ✓（需审批链显式配置） |
+| 安全员步骤复核 | — | — | ✓ | ✓（需审批链显式配置） |
+| 确认领用 | — | — | ✓ | ✓ |
+| 使用登记 | ✓ | ✓ | ✓ | ✓ |
+| 废液登记 | ✓ | ✓ | ✓ | ✓ |
+| 废液暂存/移交/处置 | — | — | ✓ | ✓ |
+| 预警查看 | ✓ | ✓ | ✓ | ✓ |
+| 预警处理/扫描 | — | — | ✓ | ✓ |
+| 统计报表查看 | — | ✓ | ✓ | ✓ |
+| CSV 报表导出 | — | — | — | ✓ |
+| 审计日志查看 | — | — | ✓ | ✓ |
+| 用户管理 | — | — | — | ✓ |
+| 角色权限配置 | — | — | — | ✓ |
+| 审批链/额度规则配置 | — | — | — | ✓ |
+
+说明：
+
+- 管理员默认拥有全部权限码，但默认审批链只包含教师/安全员；只有把 `ADMIN` 显式加入某危险等级的审批链，管理员才进入该步骤审批。
+- 确认领用由安全员/管理员执行；学生不能确认领用，非本人不能撤回他人申请。
+- 详细权限码、危险等级审批链与额度矩阵见 [docs/design/rbac.md](docs/design/rbac.md)。
 
 ## 技术栈与架构
 
@@ -104,6 +150,36 @@
 2. **接口/动作层**：Server Actions 与 Route Handlers，统一校验与鉴权入口；
 3. **服务层**：领用审批、库存扣减、预警判定、状态机流转、额度控制等业务规则；
 4. **数据访问层**：Prisma Client 访问 PostgreSQL，事务保证库存与流水一致。
+
+```mermaid
+flowchart TB
+  subgraph P["表现层"]
+    UI["App Router 页面 / 布局 / 客户端组件"]
+  end
+  subgraph A["接口/动作层"]
+    SA["Server Actions"]
+    RH["Route Handlers<br/>CSV / Cron / Health / Auth"]
+    PX["Proxy 路由会话保护"]
+  end
+  subgraph S["服务与领域层"]
+    SVC["业务服务<br/>领用 / 批次 / 预警 / 废液 / 报表 / 用户 / 规则"]
+    DOM["领域规则<br/>状态机 / 预警等级 / 额度 / 编号 / 会话"]
+  end
+  subgraph D["数据访问层"]
+    PRISMA["Prisma Client<br/>事务 / 条件更新"]
+    PG[("PostgreSQL 16")]
+  end
+  UI --> SA
+  UI --> RH
+  PX --> UI
+  SA --> SVC
+  RH --> SVC
+  SVC --> DOM
+  SVC --> PRISMA
+  PRISMA --> PG
+```
+
+更详细的分层职责、请求时序与部署拓扑见 [docs/design/architecture.md](docs/design/architecture.md)。
 
 ## 认证与权限（已实现）
 
@@ -358,10 +434,13 @@
 │  │  ├─ status-labels.ts             # 业务状态中文名
 │  │  ├─ waste-labels.ts              # 废液类别与报废类别
 │  │  ├─ validators/chemical.ts       # 化学品表单 Zod 校验
+│  │  ├─ validators/query.ts          # 列表查询参数长度/页码/日期收敛
 │  │  ├─ domain/state-machine.ts      # 领用/批次/废液/预警集中状态机
 │  │  ├─ domain/lifecycle.ts          # 领用审批链与批次回库状态辅助
 │  │  ├─ domain/warning.ts            # Asia/Shanghai 自然日、过期判断与 L1/L2/L3
-│  │  ├─ domain/quota.ts              # 默认额度与 QuotaRule 解析
+│  │  ├─ domain/quota.ts              # 默认额度、QuotaRule 解析与自然月归属
+│  │  ├─ domain/numbering.ts          # 上海日期段与当日编号序号
+│  │  ├─ domain/session.ts            # 账号状态与会话版本判定
 │  │  ├─ domain/waste.ts              # 废液状态机兼容导出
 │  │  └─ services/
 │  │     ├─ requisition.ts            # 领用、撤回、审批、出库、使用回库服务
@@ -373,17 +452,23 @@
 │  │     ├─ quota.service.ts          # 月度额度查询与额度校验
 │  │     ├─ dashboard.service.ts      # 四类角色工作台查询
 │  │     ├─ report.service.ts         # 四类报表筛选、聚合与 DTO
-│  │     ├─ chemical.service.ts       # 化学品选项与编辑数据
+│  │     ├─ chemical.service.ts       # 化学品查询、创建、更新、启停
+│  │     ├─ user.service.ts           # 用户创建、启停、重置密码
+│  │     ├─ rule.service.ts           # 审批链与额度规则保存
+│  │     ├─ permission.service.ts     # 角色权限保存
 │  │     └─ business-error.ts         # 业务错误类型
 │  └─ types/next-auth.d.ts            # Auth.js 类型扩展
 ├─ prisma/
 │  ├─ schema.prisma                   # 14 张业务表与 10 个枚举
 │  ├─ seed.ts                         # 可重复执行演示数据
-│  └─ migrations/                     # Prisma 迁移（含 sessionVersion、Alert 唯一约束、PENDING_ADMIN、Waste 创建者/接收人）
-├─ scripts/                           # 本地运维脚本（Windows/Linux 预警扫描）
+│  └─ migrations/                     # Prisma 迁移（含 sessionVersion、Alert 唯一约束、PENDING_ADMIN、Waste 创建者/接收人、审计只追加触发器）
+├─ scripts/                           # 预警扫描与集成测试运行脚本
 ├─ tests/                             # 单元测试（10 文件 55 用例）与 tests/integration 集成测试（2 文件 21 用例）
-├─ docs/                              # 项目文档与 docs/screenshots 界面截图
-├─ docker-compose.yml                 # 可选 PostgreSQL 部署
+├─ docs/                              # 项目文档、docs/design 设计文档与 docs/screenshots 界面截图
+├─ public/                            # Next.js 静态资源目录
+├─ Dockerfile                         # 多阶段 deps → build → runner（next start）
+├─ docker-compose.yml                 # db（postgres:16）+ app 完整部署
+├─ .dockerignore                      # 构建上下文排除项
 ├─ prisma7.config.ts                  # Prisma 7 配置
 └─ .env.example                       # 环境变量示例
 ```
@@ -410,21 +495,38 @@
 - `/audit-logs` 仅管理员与安全员可读，安全员默认具备 `audit:read`；页面只读，不提供修改或删除入口；
 - 服务端鉴权覆盖每个 Server Action 与 Route Handler 入口。
 
+## 环境要求
+
+| 组件 | 要求 |
+|---|---|
+| Node.js | 24 LTS 或更高（本机验证 v26.4.0；Docker 镜像使用 `node:24-bookworm-slim`） |
+| npm | 10 或更高（本机验证 11.17.0） |
+| PostgreSQL | 16（本地安装或 Docker `postgres:16`） |
+| Docker | 可选；仅 Docker 部署路径需要 Docker Engine/Desktop 正在运行 |
+| 浏览器 | Chrome / Edge 现代浏览器 |
+| 端口 | 应用默认 3000；PostgreSQL 默认 5432（Docker 可用 `POSTGRES_PORT`/`APP_PORT` 覆盖） |
+
 ## 环境变量
 
-复制 `.env.example` 为 `.env`，并按本机环境填写：
+复制 `.env.example` 为 `.env`，并按本机环境替换占位符：
 
-| 变量 | 说明 | 示例 |
+| 变量 | 用途 | 说明 |
 |---|---|---|
-| `DATABASE_URL` | PostgreSQL 连接串（本地库名 `lab_chem`） | `postgresql://postgres:postgres@localhost:5432/lab_chem?schema=public` |
-| `AUTH_SECRET` | Auth.js JWT 会话签名密钥，不少于 32 字节随机字符串 | 使用密钥生成工具生成 |
-| `CRON_SECRET` | 定时任务（过期预警）调用密钥 | 使用随机字符串 |
+| `DATABASE_URL` | 本地/生产直接运行时的 PostgreSQL 连接串 | 把示例中的 `change-me` 替换为实际密码；Docker 的 `app` 会使用容器内 `db:5432` 连接 |
+| `TEST_DATABASE_URL` | 独立集成测试库 | 不能指向开发库，`test:integration` 会重置该库 |
+| `AUTH_SECRET` | Auth.js JWT 签名密钥 | 不少于 32 字节随机字符串，生产环境必须固定设置 |
+| `CRON_SECRET` | 预警 Cron 接口 Bearer 密钥 | 随机字符串；未设置时 Cron 接口返回 401 |
+| `POSTGRES_USER` | Docker 数据库用户名 | 默认 `postgres` |
+| `POSTGRES_PASSWORD` | Docker 数据库密码 | 必填，`.env.example` 中仅为占位符 `change-me` |
+| `POSTGRES_DB` | Docker 数据库名 | 默认 `lab_chem` |
+| `POSTGRES_PORT` | Docker 数据库映射到宿主机的端口 | 本地 PostgreSQL 已占用 5432 时可改为 5433 |
+| `APP_PORT` | Docker 应用映射到宿主机的端口 | 默认 3000 |
 
-`.env` 已被 `.gitignore` 忽略，不要提交到仓库。使用 `docker-compose.yml` 时如宿主机 PostgreSQL 已占用 5432 端口，可通过 `POSTGRES_PORT=5433` 指定其他端口，并同步修改 `DATABASE_URL`。
+`.env` 已被 `.gitignore` 忽略，不要提交到仓库；仓库中只保留 `.env.example`。使用 Docker Compose 时，`POSTGRES_PASSWORD`、`AUTH_SECRET`、`CRON_SECRET` 若未设置会直接报错，不会回退到硬编码密码。
 
 ## 快速开始
 
-环境要求：Node.js 24 LTS 及以上（本机实测 v26.4.0）、npm、PostgreSQL（可选 Docker 提供 PostgreSQL 16）。
+主路径：**本地 PostgreSQL + `npm run dev`**。Docker 作为可选路径，见[部署方式](#部署方式)。
 
 ```bash
 # 1. 克隆仓库
@@ -438,10 +540,13 @@ npx prisma generate
 # 3. 配置环境变量（Windows PowerShell）
 Copy-Item .env.example .env
 # macOS / Linux: cp .env.example .env
+# 把 .env 中的 change-me 替换为实际 PostgreSQL 密码
 
-# 4. 确保本机 PostgreSQL 已创建 lab_chem 数据库，并填写 .env
+# 4. 创建数据库（只需一次；Windows 可用 psql / pgAdmin）
+createdb -U postgres lab_chem
+# 或在 psql 中执行：CREATE DATABASE lab_chem;
 
-# 5. 执行迁移与种子
+# 5. 执行迁移与演示种子
 npm run db:migrate
 npm run db:seed
 
@@ -449,9 +554,67 @@ npm run db:seed
 npm run dev
 ```
 
-浏览器访问 `http://localhost:3000`，登录页为 `http://localhost:3000/login`，健康检查地址为 `http://localhost:3000/api/health`。
+浏览器访问 `http://localhost:3000`，登录页为 `http://localhost:3000/login`，健康检查为 `http://localhost:3000/api/health`。
 
-> 数据库模型与种子数据已完成：`db:migrate` 创建 14 张业务表，`db:seed` 写入 4 个测试账号与演示业务数据；种子脚本使用固定 ID/编号 `upsert`，并清理已移除的演示申请与旧预警，可重复执行。
+> 从空库验证时，`npm run db:migrate` 会依次应用 6 个迁移并创建 14 张业务表；`npm run db:seed` 写入 4 个账号和演示业务数据。种子使用固定 ID/编号的 upsert，可重复执行，但会恢复演示账号密码与演示业务数据，且不会修改已有审计日志。
+
+### 生产模式（本地）
+
+```bash
+npm run build
+npx prisma migrate deploy
+npm run start
+```
+
+`npm run start` 等价于 `next start`，默认监听 3000；生产环境需配置 `AUTH_SECRET`、`CRON_SECRET`，并使用独立的 `DATABASE_URL`。Docker 镜像使用同一套 Next.js 生产构建，启动时自动执行 `prisma migrate deploy`。
+
+## 部署方式
+
+### 1. 本地 PostgreSQL + 开发服务器（主路径）
+
+按[快速开始](#快速开始)执行：本地 PostgreSQL 16 → `npm install` → `npx prisma generate` → 配置 `.env` → `npm run db:migrate` → `npm run db:seed` → `npm run dev`。这是本机验证和最常用的路径，不依赖 Docker。
+
+### 2. 本地生产模式
+
+```bash
+npm run build
+npx prisma migrate deploy
+npm run start
+```
+
+- 应用默认监听 3000；生产环境必须设置 `AUTH_SECRET`、`CRON_SECRET`；
+- 本项目保持 `npm run start`（`next start`）兼容，不启用 Next.js standalone 输出；
+- 本地生产模式不依赖 Docker，适合答辩现场直接演示。
+
+### 3. Docker Compose（可选）
+
+前置条件：Docker Engine / Docker Desktop 正在运行；项目根目录 `.env` 已设置 `POSTGRES_PASSWORD`、`AUTH_SECRET`、`CRON_SECRET`（建议同时设置 `POSTGRES_USER`、`POSTGRES_DB`）。
+
+```bash
+# 启动 db（postgres:16）与 app（当前项目构建镜像）
+docker compose up -d --build
+
+# 首次需要演示账号/数据时执行一次（会重置演示账号密码，生产环境不要执行）
+docker compose run --rm app npm run db:seed
+
+# 查看应用日志
+docker compose logs -f app
+
+# 访问
+# http://localhost:3000   （APP_PORT 可覆盖宿主机端口）
+```
+
+工作流程：
+
+- `db` 使用 `postgres:16`、命名卷 `lab_chem_pgdata` 与 `pg_isready` 健康检查；
+- `app` 通过 `depends_on: db: condition: service_healthy` 等待数据库就绪；
+- `app` 容器启动命令为 `npx --no-install prisma migrate deploy && npm run start`，即**先迁移再启动**；
+- 镜像为多阶段 `deps → build → runner`，runner 包含 `.next` 构建产物、Prisma CLI、迁移与种子脚本；
+- `app` 访问数据库使用 Compose 内网 `db:5432`，不要求宿主机端口；`POSTGRES_PORT` 只影响宿主机映射端口；
+- 若宿主机 PostgreSQL 已占用 5432，设置 `POSTGRES_PORT=5433`（或修改 `.env`），并确保 `DATABASE_URL` 仅用于本地直连场景；
+- 停止：`docker compose down`；保留数据卷；如需清空演示数据，显式删除卷。
+
+> Docker 路径依赖本机 Docker 守护进程。若 Docker 未运行，请直接使用上面的“本地 PostgreSQL + 开发服务器”主路径；不要把 Docker 路径当作唯一启动方式。
 
 ## 常用脚本
 
@@ -465,10 +628,68 @@ npm run dev
 | `npm test` | 运行全部单元测试（当前 55 个用例） |
 | `npm run test:unit` | 运行单元测试（与 `npm test` 相同） |
 | `npm run test:integration` | 重置 `lab_chem_test`、执行迁移与种子后运行 21 个集成用例 |
-| `npm run db:up` | 通过 Docker Compose 启动 PostgreSQL（可选） |
-| `npm run db:migrate` | 执行 Prisma 迁移 |
+| `npm run db:up` | 通过 Docker Compose 只启动 `db`（PostgreSQL 16，可选） |
+| `npm run db:down` | 停止并移除 Docker Compose 服务 |
+| `npm run db:migrate` | 本地开发执行 Prisma 迁移（`prisma migrate dev`） |
 | `npm run db:seed` | 执行种子数据脚本 |
 | `npm run db:studio` | 打开 Prisma Studio |
+| `npm run docker:up` | 构建镜像并启动 `db + app` 完整栈（`docker compose up -d --build`） |
+| `npm run docker:down` | 停止完整 Docker 栈 |
+| `npm run docker:logs` | 跟踪 app 容器日志 |
+
+## 常见问题
+
+### 1. 端口被占用
+
+- 应用默认 3000。开发时可临时改用：`npm run dev -- -p 3001`；生产可执行 `PORT=3001 npm run start`（Windows PowerShell 用 `$env:PORT=3001; npm run start`）。
+- 本地 PostgreSQL 已占用 5432 时，Docker 的数据库可用 `POSTGRES_PORT=5433`；此时若要让本地应用直连该 Docker 数据库，需同步把 `.env` 的 `DATABASE_URL` 改为 `localhost:5433`。
+- Docker 应用端口可用 `APP_PORT=3001`，它只改变宿主机映射，容器内仍为 3000。
+
+### 2. Prisma 连接失败 / P1001
+
+1. 确认 PostgreSQL 已启动，`DATABASE_URL` 的 host、port、user、password、database 与数据库实例一致；
+2. 密码包含 `@`、`:`、`/` 等字符时需做 URL 编码，或改用字母数字密码；
+3. 本地直连使用 `localhost:5432`；Docker 内的应用必须使用 `db:5432`，不能写 `localhost`；
+4. 执行 `npx prisma migrate status` 检查迁移状态；新库执行 `npm run db:migrate`（本地开发）或 `npx prisma migrate deploy`（生产/Docker）；
+5. Docker 中等待 `db` 健康检查通过后 `app` 才会启动；可用 `docker compose ps` / `docker compose logs db` 查看。
+
+### 3. 种子脚本重复执行
+
+`npm run db:seed` 使用固定 ID/编号的 upsert，可重复执行。它会恢复 4 个演示账号密码与演示业务数据，并清理已移除的演示申请/旧预警；审计日志是只追加的，种子只补充缺失记录，不会覆盖已有日志。因此：
+
+- 本地演示可重复执行；
+- 生产环境不建议执行，避免重置演示账号密码；
+- 若需要干净环境，可删除并重建数据库后执行迁移与种子。
+
+### 4. Next.js params / searchParams 等待
+
+Next.js 16 的动态路由 `params` 与页面 `searchParams` 都是 Promise，页面和布局中必须 `await`：
+
+```ts
+const { id } = await params;
+const query = await searchParams;
+```
+
+本项目的详情页与筛选页都遵循这一写法。若复制旧版 Next.js 代码出现 “params should be awaited” 或查询参数恒为空，请检查是否漏了 `await`。
+
+### 5. Session 配置与登录失效
+
+- `AUTH_SECRET` 必须固定且不少于 32 字节；修改后所有旧 JWT 会失效，需要重新登录；
+- 生产环境 Cookie 自动启用 `secure`，应通过 HTTPS 访问；本地 `npm run dev` 使用非 secure Cookie；
+- JWT 保存 `sessionVersion`，管理员停用账号或重置密码会递增版本，旧会话在下一次请求失效；
+- 退出登录调用 `signOut({ redirectTo: "/login" })`，会清理会话 Cookie；
+- 若登录后立即跳回登录页，检查 `AUTH_SECRET` 是否变化、账号是否启用、数据库中的 `sessionVersion` 是否与 JWT 一致。
+
+### 6. Prisma Client / 构建问题
+
+- 拉取代码后先执行 `npm install`，再执行 `npx prisma generate`；`src/generated/prisma` 已被 `.gitignore` 忽略，不随仓库提交；
+- 修改 `prisma/schema.prisma` 后执行 `npm run db:migrate` 生成新迁移，并重新生成客户端；
+- Docker 构建阶段会自动执行 `prisma generate` 与 `next build`，无需在宿主机生成；
+- 若 `npm run build` 提示缺少 `DATABASE_URL`，确认 `.env` 已配置，Docker 构建则由 Dockerfile 注入构建期占位值。
+
+### 7. Docker 守护进程未运行
+
+`docker compose up -d` 之前需确认 Docker Engine/Desktop 已启动。CLI 存在但 daemon 未运行时会报 `failed to connect to the docker API` 或 `dockerDesktopLinuxEngine` 错误。此时请直接使用本地 PostgreSQL + `npm run dev` 主路径，不要阻塞演示。
 
 ## 项目进度
 
@@ -510,6 +731,7 @@ npm run dev
 - [x] 界面统一与交互打磨：可折叠侧边栏/移动抽屉、面包屑顶部栏、语义徽章、斑马纹表格与分页、确认对话框、提交禁用、loading/error、1366 走查与论文截图
 - [x] 自动化测试与测试用例文档：Vitest 别名/TypeScript、单元用例（当前 55 个）、独立 `lab_chem_test` 的集成用例（当前 21 个）、30 条黑盒用例文档
 - [x] 安全加固与越权测试：入口鉴权、服务层二次校验、后台写操作收敛、会话与 Cookie 安全、密码哈希隔离、错误页脱敏、审计日志数据库触发器、20 个安全场景与 `docs/security-test.md`
+- [x] 部署配置与设计文档：多阶段 Dockerfile、db+app Compose（健康检查/卷/启动迁移）、本地与生产模式说明、环境变量参数化、架构/数据库/状态机/RBAC 设计文档与全新数据库验证
 - [x] 集中状态机单元测试（4 个用例）
 - [x] 废液状态机单元测试（4 个用例）
 - [x] 默认额度解析单元测试（2 个用例）
@@ -540,10 +762,39 @@ npm run dev
 | 2027-01-02 | 完成界面统一与交互打磨：可折叠侧边栏与移动抽屉、面包屑顶部栏、语义徽章、斑马纹表格/分页、确认对话框、提交禁用、loading/error、1366 走查与 docs/screenshots 截图 | `9284a59` |
 | 2027-01-02 | 完成自动化测试与测试用例文档：Vitest 单元测试 51 例、独立 lab_chem_test 集成测试 12 例、30 条黑盒测试用例表格与测试运行说明 | `f1f757e` |
 | 2027-01-02 | 完成安全加固与越权测试：入口鉴权与服务层二次校验、后台写操作收敛、会话与密码安全、错误页脱敏、审计日志不可修改触发器、20 个安全场景与 docs/security-test.md | `085653c` |
+| 2027-01-02 | 完成部署配置与设计文档：多阶段 Dockerfile、db+app Compose、环境变量参数化、本地/生产/Docker 部署说明、README 全文补齐与 docs/design 四份设计文档 | `9b314e2` |
+
+## 项目截图
+
+以下截图来自生产构建（1366×768），可直接用于论文插图；如更新界面后可重新截图并替换 `docs/screenshots/` 下文件。
+
+### 登录页
+
+![登录页](docs/screenshots/01-login.png)
+
+### 四类角色工作台
+
+![学生工作台](docs/screenshots/02-student-dashboard.png)
+
+![教师工作台](docs/screenshots/03-teacher-dashboard.png)
+
+![安全员工作台](docs/screenshots/04-safety-dashboard.png)
+
+![管理员工作台](docs/screenshots/05-admin-dashboard.png)
+
+### 预警、报表与领用列表
+
+![过期预警页](docs/screenshots/06-warnings.png)
+
+![统计报表页](docs/screenshots/07-reports.png)
+
+![领用申请列表](docs/screenshots/08-requisitions.png)
 
 ## 文档与参考
 
 - 项目文档目录：[docs/README.md](docs/README.md)
+- 设计文档：[系统架构](docs/design/architecture.md)、[数据库](docs/design/database.md)、[状态机](docs/design/state-machine.md)、[RBAC](docs/design/rbac.md)
+- 测试文档：[黑盒用例](docs/test-cases.md)、[安全测试](docs/security-test.md)
 - 需求依据：开题报告、任务书与开题答辩 PPT（以学校归档版本为准）
 - 远程仓库：<https://github.com/Q1ngyuu/Hazardous-Chemicals-Management-Platform>
 

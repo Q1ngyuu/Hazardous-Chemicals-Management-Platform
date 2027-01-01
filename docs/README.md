@@ -8,4 +8,9 @@
 - 测试记录与部署文档
 - 黑盒测试用例：[test-cases.md](test-cases.md)
 - 安全加固与越权测试记录：[security-test.md](security-test.md)
+- 设计文档：
+  - [系统架构设计](design/architecture.md)
+  - [数据库设计](design/database.md)
+  - [状态机设计](design/state-machine.md)
+  - [RBAC 与危险等级权限设计](design/rbac.md)
 - 界面截图：`screenshots/`（登录、四类角色工作台、预警、报表、领用列表）
