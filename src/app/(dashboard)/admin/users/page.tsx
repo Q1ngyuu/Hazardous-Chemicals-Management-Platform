@@ -1,15 +1,21 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { format } from "date-fns";
-import { ChevronLeft, ChevronRight, Search, UsersRound } from "lucide-react";
+import { Search, UsersRound } from "lucide-react";
 
 import {
   resetUserPasswordAction,
   toggleUserStatusAction,
 } from "@/actions/admin-users";
 import { UserCreateForm } from "@/components/admin/user-create-form";
+import { ConfirmActionButton } from "@/components/shared/confirm-action-button";
+import { FormSubmitButton } from "@/components/shared/form-submit-button";
+import {
+  Pagination,
+  TableEmpty,
+} from "@/components/shared/table-states";
 import { Badge } from "@/components/ui/badge";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -183,9 +189,9 @@ export default async function AdminUsersPage({
                 className="pl-8"
               />
             </div>
-            <Button type="submit" variant="outline">
+            <FormSubmitButton variant="outline" pendingText="搜索中...">
               搜索
-            </Button>
+            </FormSubmitButton>
             {q ? (
               <Link
                 href="/admin/users"
@@ -211,14 +217,7 @@ export default async function AdminUsersPage({
               </TableHeader>
               <TableBody>
                 {users.length === 0 ? (
-                  <TableRow>
-                    <TableCell
-                      colSpan={7}
-                      className="py-8 text-center text-muted-foreground"
-                    >
-                      没有找到匹配的用户
-                    </TableCell>
-                  </TableRow>
+                  <TableEmpty colSpan={7}>没有找到匹配的用户</TableEmpty>
                 ) : (
                   users.map((user) => {
                     const isSelf = user.id === currentUser.id;
@@ -259,27 +258,37 @@ export default async function AdminUsersPage({
                         </TableCell>
                         <TableCell>
                           <div className="flex flex-col items-start gap-1">
-                            <form action={toggleUserStatusAction}>
+                            <form
+                              id={`user-toggle-${user.id}`}
+                              action={toggleUserStatusAction}
+                            >
                               <input
                                 type="hidden"
                                 name="userId"
                                 value={user.id}
                               />
-                              <Button
-                                type="submit"
-                                size="sm"
-                                variant={active ? "destructive" : "outline"}
-                                disabled={isSelf}
+                              <ConfirmActionButton
+                                formId={`user-toggle-${user.id}`}
+                                label={active ? "停用" : "启用"}
                                 title={
-                                  isSelf
-                                    ? "不能停用当前登录账号"
-                                    : active
-                                      ? "停用该账号"
-                                      : "启用该账号"
+                                  active
+                                    ? "确认停用该用户账号？"
+                                    : "确认启用该用户账号？"
                                 }
-                              >
-                                {active ? "停用" : "启用"}
-                              </Button>
+                                description={
+                                  active
+                                    ? "停用后该用户将无法登录与继续操作，历史数据保留。"
+                                    : "启用后该用户可重新登录系统。"
+                                }
+                                confirmLabel={
+                                  active ? "确认停用" : "确认启用"
+                                }
+                                variant={active ? "destructive" : "outline"}
+                                confirmVariant={
+                                  active ? "destructive" : "default"
+                                }
+                                disabled={isSelf}
+                              />
                             </form>
 
                             <details>
@@ -287,6 +296,7 @@ export default async function AdminUsersPage({
                                 重置密码
                               </summary>
                               <form
+                                id={`user-reset-${user.id}`}
                                 action={resetUserPasswordAction}
                                 className="mt-1.5 flex items-center gap-1.5"
                               >
@@ -304,13 +314,15 @@ export default async function AdminUsersPage({
                                   className="h-7 w-28 text-xs"
                                   required
                                 />
-                                <Button
-                                  type="submit"
-                                  size="sm"
+                                <ConfirmActionButton
+                                  formId={`user-reset-${user.id}`}
+                                  label="确认"
+                                  title="确认重置该用户密码？"
+                                  description="重置后请将新密码告知用户，旧会话需重新登录。"
+                                  confirmLabel="确认重置"
                                   variant="outline"
-                                >
-                                  确认
-                                </Button>
+                                  confirmVariant="destructive"
+                                />
                               </form>
                             </details>
                           </div>
@@ -323,35 +335,12 @@ export default async function AdminUsersPage({
             </Table>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
-            <p className="text-muted-foreground">
-              共 {total} 条，第 {safePage} / {totalPages} 页
-            </p>
-            <div className="flex items-center gap-2">
-              <Link
-                href={buildHref(safePage - 1)}
-                aria-disabled={safePage <= 1}
-                className={cn(
-                  buttonVariants({ variant: "outline", size: "sm" }),
-                  safePage <= 1 && "pointer-events-none opacity-50",
-                )}
-              >
-                <ChevronLeft />
-                上一页
-              </Link>
-              <Link
-                href={buildHref(safePage + 1)}
-                aria-disabled={safePage >= totalPages}
-                className={cn(
-                  buttonVariants({ variant: "outline", size: "sm" }),
-                  safePage >= totalPages && "pointer-events-none opacity-50",
-                )}
-              >
-                下一页
-                <ChevronRight />
-              </Link>
-            </div>
-          </div>
+          <Pagination
+            page={safePage}
+            totalPages={totalPages}
+            total={total}
+            buildHref={buildHref}
+          />
         </CardContent>
       </Card>
     </div>

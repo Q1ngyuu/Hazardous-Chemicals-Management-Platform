@@ -3,6 +3,11 @@ import Link from "next/link";
 import { format } from "date-fns";
 import { BarChart3, Download } from "lucide-react";
 
+import { FormSubmitButton } from "@/components/shared/form-submit-button";
+import {
+  AlertLevelBadge,
+  HazardLevelBadge,
+} from "@/components/shared/status-badges";
 import { buttonVariants } from "@/components/ui/button";
 import {
   Card,
@@ -38,7 +43,6 @@ import {
 } from "@/lib/services/report.service";
 import {
   ALERT_STATUS_LABELS,
-  WARNING_LEVEL_LABELS,
   WASTE_STATUS_LABELS,
 } from "@/lib/status-labels";
 import { cn } from "@/lib/utils";
@@ -311,12 +315,9 @@ export default async function ReportsPage({
               </select>
             </div>
             <div className="flex items-end gap-2 md:col-span-3 xl:col-span-6">
-              <button
-                type="submit"
-                className={buttonVariants({ size: "sm" })}
-              >
+              <FormSubmitButton size="sm" pendingText="查询中...">
                 查询
-              </button>
+              </FormSubmitButton>
               <Link
                 href={`/reports?tab=${tab}`}
                 className={buttonVariants({
@@ -381,7 +382,7 @@ export default async function ReportsPage({
                         </p>
                       </TableCell>
                       <TableCell>
-                        {HAZARD_LEVEL_LABELS[row.hazardLevel]}
+                        <HazardLevelBadge level={row.hazardLevel} />
                       </TableCell>
                       <TableCell className="text-right">
                         {row.batchCount}
@@ -497,7 +498,9 @@ export default async function ReportsPage({
                 <TableBody>
                   {data.warning.rows.map((row) => (
                     <TableRow key={row.level}>
-                      <TableCell>{WARNING_LEVEL_LABELS[row.level]}</TableCell>
+                      <TableCell>
+                        <AlertLevelBadge level={row.level} />
+                      </TableCell>
                       <TableCell className="text-right">
                         {row.open}
                       </TableCell>

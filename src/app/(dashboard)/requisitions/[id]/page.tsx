@@ -18,8 +18,15 @@ import {
   registerUsageAction,
 } from "@/actions/requisitions";
 import { ActionToast } from "@/components/shared/action-toast";
+import { ConfirmActionButton } from "@/components/shared/confirm-action-button";
+import {
+  AlertLevelBadge,
+  BatchStatusBadge,
+  RequisitionStatusBadge,
+  WasteStatusBadge,
+} from "@/components/shared/status-badges";
 import { Badge } from "@/components/ui/badge";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -40,10 +47,7 @@ import { ROLE_LABELS } from "@/lib/role-labels";
 import { getRequisitionDetailForViewer } from "@/lib/services/requisition-query.service";
 import {
   APPROVAL_ACTION_LABELS,
-  BATCH_STATUS_LABELS,
   INVENTORY_TX_TYPE_LABELS,
-  REQUISITION_STATUS_LABELS,
-  WARNING_LEVEL_LABELS,
   WASTE_STATUS_LABELS,
 } from "@/lib/status-labels";
 import { cn } from "@/lib/utils";
@@ -72,18 +76,6 @@ function getFlash(
     return { tone: "error", text: error };
   }
   return null;
-}
-
-function statusVariant(status: RequisitionStatus) {
-  if (status === RequisitionStatus.REJECTED) return "destructive" as const;
-  if (
-    status === RequisitionStatus.APPROVED ||
-    status === RequisitionStatus.ISSUED ||
-    status === RequisitionStatus.USED
-  ) {
-    return "default" as const;
-  }
-  return "outline" as const;
 }
 
 export default async function RequisitionDetailPage({
@@ -247,9 +239,7 @@ export default async function RequisitionDetailPage({
             <h1 className="font-mono text-xl font-semibold tracking-tight">
               {requisition.requisitionNo}
             </h1>
-            <Badge variant={statusVariant(requisition.status)}>
-              {REQUISITION_STATUS_LABELS[requisition.status]}
-            </Badge>
+            <RequisitionStatusBadge status={requisition.status} />
             <Badge variant="outline">
               审批进度 {requisition.progress}
             </Badge>
@@ -268,16 +258,25 @@ export default async function RequisitionDetailPage({
             查看全流程时间线
           </a>
           {requisition.canWithdraw ? (
-            <form action={cancelRequisitionAction}>
+            <form
+              id="withdraw-requisition-form"
+              action={cancelRequisitionAction}
+            >
               <input
                 type="hidden"
                 name="requisitionId"
                 value={requisition.id}
               />
-              <Button type="submit" variant="outline">
-                <Undo2 className="size-4" />
-                撤回申请
-              </Button>
+              <ConfirmActionButton
+                formId="withdraw-requisition-form"
+                label="撤回申请"
+                title="确认撤回申请？"
+                description="撤回后申请状态变为已取消，审批流程将终止，且不可恢复。"
+                confirmLabel="确认撤回"
+                variant="outline"
+                confirmVariant="destructive"
+                icon={<Undo2 className="size-4" />}
+              />
             </form>
           ) : null}
         </div>
@@ -310,6 +309,7 @@ export default async function RequisitionDetailPage({
           </CardHeader>
           <CardContent>
             <form
+              id="issue-requisition-form"
               action={issueRequisitionAction}
               className="flex flex-wrap items-center justify-between gap-3"
             >
@@ -328,10 +328,16 @@ export default async function RequisitionDetailPage({
                 {requisition.unit}，本次领用 {requisition.quantity}{" "}
                 {requisition.unit}。
               </p>
-              <Button type="submit">
-                <PackageCheck className="size-4" />
-                确认领用
-              </Button>
+              <ConfirmActionButton
+                formId="issue-requisition-form"
+                label="确认领用"
+                title="确认领用出库？"
+                description={`确认后将扣减批次可用库存 ${requisition.quantity} ${requisition.unit}，并写入库存流水。`}
+                confirmLabel="确认领用"
+                variant="default"
+                confirmVariant="default"
+                icon={<PackageCheck className="size-4" />}
+              />
             </form>
           </CardContent>
         </Card>
@@ -350,7 +356,11 @@ export default async function RequisitionDetailPage({
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <form action={registerUsageAction} className="space-y-4">
+            <form
+              id="usage-requisition-form"
+              action={registerUsageAction}
+              className="space-y-4"
+            >
               <input
                 type="hidden"
                 name="requisitionId"
@@ -404,7 +414,15 @@ export default async function RequisitionDetailPage({
                   回库量为申请数量与实际使用量之差；若批次原为 EXHAUSTED，回库后将按有效期恢复
                   IN_STOCK 或置为 EXPIRED_LOCKED。
                 </p>
-                <Button type="submit">提交使用登记</Button>
+                <ConfirmActionButton
+                  formId="usage-requisition-form"
+                  label="提交使用登记"
+                  title="确认提交使用登记？"
+                  description="提交后将更新申请状态，并按申请数量与实际用量处理余量回库，请先核对实际用量与备注。"
+                  confirmLabel="确认提交"
+                  variant="default"
+                  confirmVariant="default"
+                />
               </div>
             </form>
           </CardContent>
@@ -492,13 +510,13 @@ export default async function RequisitionDetailPage({
             <div>
               <div className="text-xs text-muted-foreground">批次状态</div>
               <div className="mt-1">
-                {BATCH_STATUS_LABELS[requisition.batchStatus]}
+                <BatchStatusBadge status={requisition.batchStatus} />
               </div>
             </div>
             <div>
               <div className="text-xs text-muted-foreground">批次预警级别</div>
               <div className="mt-1">
-                {WARNING_LEVEL_LABELS[requisition.batchWarningLevel]}
+                <AlertLevelBadge level={requisition.batchWarningLevel} />
               </div>
             </div>
             <div>
@@ -591,9 +609,7 @@ export default async function RequisitionDetailPage({
                     <span className="font-mono text-xs text-muted-foreground">
                       {waste.wasteNo}
                     </span>
-                    <Badge variant="outline">
-                      {WASTE_STATUS_LABELS[waste.status]}
-                    </Badge>
+                    <WasteStatusBadge status={waste.status} />
                     <Badge variant="secondary">{waste.category}</Badge>
                   </div>
                   <p className="mt-1 text-sm font-medium">

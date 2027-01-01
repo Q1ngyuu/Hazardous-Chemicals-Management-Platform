@@ -5,8 +5,9 @@ import { ListChecks, PackageCheck } from "lucide-react";
 import { issueRequisitionAction } from "@/actions/requisitions";
 import { ApprovalActions } from "@/components/approvals/approval-actions";
 import { ActionToast } from "@/components/shared/action-toast";
+import { ConfirmActionButton } from "@/components/shared/confirm-action-button";
+import { RequisitionStatusBadge } from "@/components/shared/status-badges";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -23,7 +24,6 @@ import {
 } from "@/lib/rbac";
 import { listApprovalTodos } from "@/lib/services/requisition-query.service";
 import { ROLE_LABELS } from "@/lib/role-labels";
-import { REQUISITION_STATUS_LABELS } from "@/lib/status-labels";
 
 export const metadata: Metadata = {
   title: "审批待办 | 实验室危险化学品管理平台",
@@ -129,9 +129,7 @@ export default async function ApprovalsPage({
                       <span className="font-mono text-xs text-muted-foreground">
                         {requisition.requisitionNo}
                       </span>
-                      <Badge variant="secondary">
-                        {REQUISITION_STATUS_LABELS[requisition.status]}
-                      </Badge>
+                      <RequisitionStatusBadge status={requisition.status} />
                       <Badge variant="outline">
                         第 {requisition.currentStep} / {requisition.totalSteps} 步
                       </Badge>
@@ -195,16 +193,25 @@ export default async function ApprovalsPage({
                       {requisition.purpose}
                     </p>
                   </div>
-                  <form action={issueRequisitionAction}>
+                  <form
+                    id={`issue-approval-${requisition.id}`}
+                    action={issueRequisitionAction}
+                  >
                     <input
                       type="hidden"
                       name="requisitionId"
                       value={requisition.id}
                     />
                     <input type="hidden" name="returnTo" value="/approvals" />
-                    <Button type="submit" size="sm">
-                      确认领用
-                    </Button>
+                    <ConfirmActionButton
+                      formId={`issue-approval-${requisition.id}`}
+                      label="确认领用"
+                      title="确认领用出库？"
+                      description={`确认后将扣减 ${requisition.chemical.name} 批次 ${requisition.batch.batchNo} 的可用库存 ${requisition.quantity.toFixed(3)} ${requisition.unit}，并写入库存流水。`}
+                      confirmLabel="确认领用"
+                      variant="default"
+                      confirmVariant="default"
+                    />
                   </form>
                 </div>
               ))

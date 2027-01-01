@@ -4,7 +4,12 @@ import { format } from "date-fns";
 import { ClipboardList, Plus, Search } from "lucide-react";
 
 import { ActionToast } from "@/components/shared/action-toast";
-import { Badge } from "@/components/ui/badge";
+import { FormSubmitButton } from "@/components/shared/form-submit-button";
+import { RequisitionStatusBadge } from "@/components/shared/status-badges";
+import {
+  Pagination,
+  TableEmpty,
+} from "@/components/shared/table-states";
 import { buttonVariants } from "@/components/ui/button";
 import {
   Card,
@@ -56,25 +61,6 @@ function getFlash(
     return { tone: "error", text: error };
   }
   return null;
-}
-
-function statusVariant(status: RequisitionStatus) {
-  if (status === RequisitionStatus.REJECTED) return "destructive" as const;
-  if (
-    status === RequisitionStatus.APPROVED ||
-    status === RequisitionStatus.ISSUED ||
-    status === RequisitionStatus.USED
-  ) {
-    return "default" as const;
-  }
-  if (
-    status === RequisitionStatus.CANCELLED ||
-    status === RequisitionStatus.PENDING_TEACHER ||
-    status === RequisitionStatus.PENDING_SAFETY
-  ) {
-    return "outline" as const;
-  }
-  return "secondary" as const;
 }
 
 function buildHref(
@@ -208,12 +194,9 @@ export default async function RequisitionsPage({
               />
               仅看我提交的
             </label>
-            <button
-              type="submit"
-              className={cn(buttonVariants({ size: "sm" }))}
-            >
+            <FormSubmitButton size="sm" pendingText="筛选中...">
               筛选
-            </button>
+            </FormSubmitButton>
             <Link
               href="/requisitions"
               className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
@@ -239,14 +222,7 @@ export default async function RequisitionsPage({
               </TableHeader>
               <TableBody>
                 {result.items.length === 0 ? (
-                  <TableRow>
-                    <TableCell
-                      colSpan={9}
-                      className="py-10 text-center text-muted-foreground"
-                    >
-                      未找到符合条件的领用申请
-                    </TableCell>
-                  </TableRow>
+                  <TableEmpty colSpan={9}>未找到符合条件的领用申请</TableEmpty>
                 ) : (
                   result.items.map((item) => (
                     <TableRow key={item.id}>
@@ -272,9 +248,7 @@ export default async function RequisitionsPage({
                         <p className="line-clamp-2 text-sm">{item.purpose}</p>
                       </TableCell>
                       <TableCell>
-                        <Badge variant={statusVariant(item.status)}>
-                          {REQUISITION_STATUS_LABELS[item.status]}
-                        </Badge>
+                        <RequisitionStatusBadge status={item.status} />
                       </TableCell>
                       <TableCell>
                         <span className="text-sm">
@@ -296,29 +270,12 @@ export default async function RequisitionsPage({
             </Table>
           </div>
 
-          <div className="flex items-center justify-between">
-            <span className="text-sm text-muted-foreground">
-              第 {result.page} / {result.totalPages} 页，共 {result.total} 条
-            </span>
-            <div className="flex gap-2">
-              {result.page > 1 ? (
-                <Link
-                  href={buildHref(filters, result.page - 1)}
-                  className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
-                >
-                  上一页
-                </Link>
-              ) : null}
-              {result.page < result.totalPages ? (
-                <Link
-                  href={buildHref(filters, result.page + 1)}
-                  className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
-                >
-                  下一页
-                </Link>
-              ) : null}
-            </div>
-          </div>
+          <Pagination
+            page={result.page}
+            totalPages={result.totalPages}
+            total={result.total}
+            buildHref={(page) => buildHref(filters, page)}
+          />
         </CardContent>
       </Card>
     </div>

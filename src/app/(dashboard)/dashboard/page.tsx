@@ -25,8 +25,14 @@ import {
 
 import { syncWarningsAction } from "@/actions/alerts";
 import { ActionToast } from "@/components/shared/action-toast";
+import { FormSubmitButton } from "@/components/shared/form-submit-button";
+import {
+  AlertLevelBadge,
+  AlertStatusBadge,
+  RequisitionStatusBadge,
+  WasteStatusBadge,
+} from "@/components/shared/status-badges";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -37,12 +43,6 @@ import {
 import { Role } from "@/generated/prisma/client";
 import { getUserPermissionCodes, requireUser } from "@/lib/auth";
 import { ROLE_LABELS } from "@/lib/role-labels";
-import {
-  ALERT_STATUS_LABELS,
-  REQUISITION_STATUS_LABELS,
-  WARNING_LEVEL_LABELS,
-  WASTE_STATUS_LABELS,
-} from "@/lib/status-labels";
 import {
   getDashboardData,
   type AdminDashboardData,
@@ -294,10 +294,10 @@ function WarningScanPanel({
         </div>
         <form action={syncWarningsAction}>
           <input type="hidden" name="returnTo" value="dashboard" />
-          <Button type="submit">
+          <FormSubmitButton pendingText="扫描中...">
             <RefreshCw className="size-4" />
             立即扫描
-          </Button>
+          </FormSubmitButton>
         </form>
       </CardContent>
     </Card>
@@ -338,9 +338,7 @@ function RequisitionList({
                 <span className="font-mono text-xs text-muted-foreground">
                   {item.requisitionNo}
                 </span>
-                <Badge variant="outline">
-                  {REQUISITION_STATUS_LABELS[item.status]}
-                </Badge>
+                <RequisitionStatusBadge status={item.status} />
               </div>
               <p className="truncate text-sm font-medium">
                 {item.chemicalName} · {item.batchNo}
@@ -457,12 +455,8 @@ function StudentDashboard({
                     <span className="font-mono text-xs text-muted-foreground">
                       {warning.batchNo}
                     </span>
-                    <Badge variant="outline">
-                      {WARNING_LEVEL_LABELS[warning.level]}
-                    </Badge>
-                    <Badge variant="secondary">
-                      {ALERT_STATUS_LABELS[warning.status]}
-                    </Badge>
+                    <AlertLevelBadge level={warning.level} />
+                    <AlertStatusBadge status={warning.status} />
                   </div>
                   <p className="mt-1 text-sm">{warning.message}</p>
                   <p className="mt-1 text-xs text-muted-foreground">
@@ -773,9 +767,7 @@ function SafetyDashboard({
                         {waste.quantity} {waste.unit}
                       </p>
                     </div>
-                    <Badge variant="outline">
-                      {WASTE_STATUS_LABELS[waste.status]}
-                    </Badge>
+                    <WasteStatusBadge status={waste.status} />
                   </Link>
                 </li>
               ))}

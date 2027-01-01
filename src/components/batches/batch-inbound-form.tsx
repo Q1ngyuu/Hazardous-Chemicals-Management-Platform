@@ -3,7 +3,7 @@
 import { useState } from "react";
 
 import { createBatchInboundAction } from "@/actions/batches";
-import { Button } from "@/components/ui/button";
+import { FormSubmitButton } from "@/components/shared/form-submit-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -63,7 +63,7 @@ export function BatchInboundForm({
           <Label>预警阈值（自动带出）</Label>
           <div className="flex h-8 items-center rounded-lg border bg-muted/30 px-2.5 text-xs">
             {selected
-              ? `L1 ${selected.nearExpiryDays} 天 / L2 ${selected.criticalExpiryDays} 天`
+              ? `L1 临期 ${selected.nearExpiryDays} 天 / L2 临近过期 ${selected.criticalExpiryDays} 天`
               : "-"}
           </div>
         </div>
@@ -142,7 +142,9 @@ export function BatchInboundForm({
       </div>
 
       <div className="flex justify-end">
-        <Button type="submit">确认入库</Button>
+        <FormSubmitButton pendingText="入库中...">
+          确认入库
+        </FormSubmitButton>
       </div>
     </form>
   );

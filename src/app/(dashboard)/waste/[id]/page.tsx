@@ -6,8 +6,9 @@ import { ArrowLeft, History, Recycle } from "lucide-react";
 
 import { advanceWasteAction } from "@/actions/waste";
 import { ActionToast } from "@/components/shared/action-toast";
+import { ConfirmActionButton } from "@/components/shared/confirm-action-button";
+import { WasteStatusBadge } from "@/components/shared/status-badges";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -31,7 +32,6 @@ import {
 import {
   BATCH_STATUS_LABELS,
   REQUISITION_STATUS_LABELS,
-  WASTE_STATUS_LABELS,
 } from "@/lib/status-labels";
 
 export const metadata: Metadata = {
@@ -178,9 +178,7 @@ export default async function WasteDetailPage({
             <h1 className="font-mono text-xl font-semibold tracking-tight">
               {waste.wasteNo}
             </h1>
-            <Badge variant="outline">
-              {WASTE_STATUS_LABELS[waste.status]}
-            </Badge>
+            <WasteStatusBadge status={waste.status} />
             <Badge variant="secondary">{waste.category}</Badge>
           </div>
           <p className="text-sm text-muted-foreground">
@@ -334,6 +332,7 @@ export default async function WasteDetailPage({
           <CardContent>
             {waste.status === WasteStatus.GENERATED ? (
               <form
+                id="waste-temp-form"
                 action={advanceWasteAction}
                 className="flex flex-wrap items-end gap-3"
               >
@@ -347,12 +346,21 @@ export default async function WasteDetailPage({
                     required
                   />
                 </div>
-                <Button type="submit">标记暂存</Button>
+                <ConfirmActionButton
+                  formId="waste-temp-form"
+                  label="标记暂存"
+                  title="确认标记为已暂存？"
+                  description="确认后废液将进入暂存状态，并记录暂存位置。"
+                  confirmLabel="确认暂存"
+                  variant="default"
+                  confirmVariant="default"
+                />
               </form>
             ) : null}
 
             {waste.status === WasteStatus.TEMP_STORED ? (
               <form
+                id="waste-handover-form"
                 action={advanceWasteAction}
                 className="grid gap-4 md:grid-cols-3"
               >
@@ -376,13 +384,22 @@ export default async function WasteDetailPage({
                   <Input id="waste-receiver" name="receiver" required />
                 </div>
                 <div className="md:col-span-3">
-                  <Button type="submit">移交处置</Button>
+                  <ConfirmActionButton
+                    formId="waste-handover-form"
+                    label="移交处置"
+                    title="确认移交处置单位？"
+                    description="确认后废液将标记为已移交，请核对处置单位、接收人与移交日期。"
+                    confirmLabel="确认移交"
+                    variant="default"
+                    confirmVariant="default"
+                  />
                 </div>
               </form>
             ) : null}
 
             {waste.status === WasteStatus.HANDED_OVER ? (
               <form
+                id="waste-dispose-form"
                 action={advanceWasteAction}
                 className="grid gap-4 md:grid-cols-3"
               >
@@ -402,7 +419,15 @@ export default async function WasteDetailPage({
                   />
                 </div>
                 <div className="md:col-span-3">
-                  <Button type="submit">确认处置</Button>
+                  <ConfirmActionButton
+                    formId="waste-dispose-form"
+                    label="确认处置"
+                    title="确认完成废液处置？"
+                    description="确认后废液状态变为已处置且不可回退；关联的过期批次将同步关闭预警并锁定为已处置。"
+                    confirmLabel="确认处置"
+                    variant="default"
+                    confirmVariant="destructive"
+                  />
                 </div>
               </form>
             ) : null}

@@ -4,7 +4,7 @@ import { CredentialsSignin } from "next-auth";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
-import { signIn } from "@/auth";
+import { signIn, signOut } from "@/auth";
 import { getCurrentUser } from "@/lib/auth";
 
 export type LoginState = {
@@ -77,4 +77,8 @@ export async function loginAction(
   }
 
   redirect("/dashboard");
+}
+
+export async function logoutAction(): Promise<void> {
+  await signOut({ redirectTo: "/login" });
 }

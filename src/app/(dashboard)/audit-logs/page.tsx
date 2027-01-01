@@ -9,6 +9,11 @@ import {
 } from "date-fns";
 import { ScrollText, Search } from "lucide-react";
 
+import { FormSubmitButton } from "@/components/shared/form-submit-button";
+import {
+  Pagination,
+  TableEmpty,
+} from "@/components/shared/table-states";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import {
@@ -219,13 +224,10 @@ export default async function AuditLogsPage({
               />
             </div>
             <div className="flex items-end gap-2 md:col-span-5">
-              <button
-                type="submit"
-                className={cn(buttonVariants({ size: "sm" }))}
-              >
+              <FormSubmitButton size="sm" pendingText="筛选中...">
                 <Search className="size-4" />
                 筛选
-              </button>
+              </FormSubmitButton>
               <Link
                 href="/audit-logs"
                 className={cn(
@@ -251,19 +253,12 @@ export default async function AuditLogsPage({
               </TableHeader>
               <TableBody>
                 {logs.length === 0 ? (
-                  <TableRow>
-                    <TableCell
-                      colSpan={6}
-                      className="py-8 text-center text-muted-foreground"
-                    >
-                      暂无审计日志
-                    </TableCell>
-                  </TableRow>
+                  <TableEmpty colSpan={6}>暂无审计日志</TableEmpty>
                 ) : (
                   logs.map((log) => (
                     <TableRow key={log.id}>
                       <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                        {format(log.createdAt, "yyyy-MM-dd HH:mm:ss")}
+                        {format(log.createdAt, "yyyy-MM-dd HH:mm")}
                       </TableCell>
                       <TableCell>
                         <div>{log.userName}</div>
@@ -300,33 +295,12 @@ export default async function AuditLogsPage({
             </Table>
           </div>
 
-          <div className="flex items-center justify-between">
-            <span className="text-sm text-muted-foreground">
-              第 {page} / {totalPages} 页
-            </span>
-            <div className="flex gap-2">
-              {page > 1 ? (
-                <Link
-                  href={pageHref(page - 1)}
-                  className={cn(
-                    buttonVariants({ variant: "outline", size: "sm" }),
-                  )}
-                >
-                  上一页
-                </Link>
-              ) : null}
-              {page < totalPages ? (
-                <Link
-                  href={pageHref(page + 1)}
-                  className={cn(
-                    buttonVariants({ variant: "outline", size: "sm" }),
-                  )}
-                >
-                  下一页
-                </Link>
-              ) : null}
-            </div>
-          </div>
+          <Pagination
+            page={page}
+            totalPages={totalPages}
+            total={total}
+            buildHref={pageHref}
+          />
         </CardContent>
       </Card>
     </div>

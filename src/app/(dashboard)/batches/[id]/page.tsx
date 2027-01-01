@@ -13,8 +13,15 @@ import {
 
 import { adjustBatchStockAction } from "@/actions/batches";
 import { ActionToast } from "@/components/shared/action-toast";
+import { ConfirmActionButton } from "@/components/shared/confirm-action-button";
+import {
+  AlertLevelBadge,
+  BatchStatusBadge,
+  HazardLevelBadge,
+  RequisitionStatusBadge,
+  WasteStatusBadge,
+} from "@/components/shared/status-badges";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -39,18 +46,10 @@ import {
   Role,
 } from "@/generated/prisma/client";
 import { requirePermission } from "@/lib/auth";
-import type { ComputedWarningLevel } from "@/lib/domain/warning";
-import {
-  HAZARD_LEVEL_LABELS,
-} from "@/lib/hazard-labels";
 import { PERMISSIONS } from "@/lib/rbac";
 import { getBatchDetail } from "@/lib/services/batch.service";
 import {
-  BATCH_STATUS_LABELS,
   INVENTORY_TX_TYPE_LABELS,
-  REQUISITION_STATUS_LABELS,
-  WARNING_LEVEL_LABELS,
-  WASTE_STATUS_LABELS,
 } from "@/lib/status-labels";
 import { cn } from "@/lib/utils";
 
@@ -72,12 +71,6 @@ function getFlash(
     return { tone: "error", text: error };
   }
   return null;
-}
-
-function warningVariant(level: ComputedWarningLevel) {
-  if (level === "L3") return "destructive" as const;
-  if (level === "L2") return "secondary" as const;
-  return "outline" as const;
 }
 
 export default async function BatchDetailPage({
@@ -121,12 +114,8 @@ export default async function BatchDetailPage({
             <h1 className="text-2xl font-semibold tracking-tight">
               {batch.batchNo}
             </h1>
-            <Badge variant="outline">
-              {BATCH_STATUS_LABELS[batch.status]}
-            </Badge>
-            <Badge variant={warningVariant(batch.warningLevel)}>
-              {WARNING_LEVEL_LABELS[batch.warningLevel]}
-            </Badge>
+            <BatchStatusBadge status={batch.status} />
+            <AlertLevelBadge level={batch.warningLevel} />
           </div>
           <p className="text-sm text-muted-foreground">
             化学品：
@@ -137,7 +126,7 @@ export default async function BatchDetailPage({
               {batch.chemicalName}（{batch.chemicalCode}）
             </Link>{" "}
             ·{" "}
-            {HAZARD_LEVEL_LABELS[batch.chemicalHazardLevel]}
+            <HazardLevelBadge level={batch.chemicalHazardLevel} />
           </p>
         </div>
       </div>
@@ -239,7 +228,11 @@ export default async function BatchDetailPage({
                   已处置批次不能调整库存。
                 </p>
               ) : (
-                <form action={adjustBatchStockAction} className="space-y-4">
+                <form
+                  id="batch-adjust-form"
+                  action={adjustBatchStockAction}
+                  className="space-y-4"
+                >
                   <input type="hidden" name="batchId" value={batch.id} />
                   <div className="space-y-1.5">
                     <Label htmlFor="adjust-delta">
@@ -263,9 +256,15 @@ export default async function BatchDetailPage({
                       required
                     />
                   </div>
-                  <Button type="submit" className="w-full">
-                    提交库存调整
-                  </Button>
+                  <ConfirmActionButton
+                    formId="batch-adjust-form"
+                    label="提交库存调整"
+                    title="确认提交库存调整？"
+                    description="调整后将直接改变批次可用库存并写入库存流水与审计日志，请确认数量与原因无误。"
+                    confirmLabel="确认调整"
+                    variant="default"
+                    confirmVariant="default"
+                  />
                 </form>
               )}
             </CardContent>
@@ -386,9 +385,7 @@ export default async function BatchDetailPage({
                           {requisition.quantity} {requisition.unit}
                         </TableCell>
                         <TableCell>
-                          <Badge variant="outline">
-                            {REQUISITION_STATUS_LABELS[requisition.status]}
-                          </Badge>
+                          <RequisitionStatusBadge status={requisition.status} />
                         </TableCell>
                       </TableRow>
                     ))
@@ -446,9 +443,7 @@ export default async function BatchDetailPage({
                           {waste.quantity} {waste.unit}
                         </TableCell>
                         <TableCell>
-                          <Badge variant="outline">
-                            {WASTE_STATUS_LABELS[waste.status]}
-                          </Badge>
+                          <WasteStatusBadge status={waste.status} />
                         </TableCell>
                       </TableRow>
                     ))

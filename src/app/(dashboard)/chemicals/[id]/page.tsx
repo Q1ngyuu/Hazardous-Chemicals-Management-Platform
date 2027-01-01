@@ -12,8 +12,15 @@ import {
 
 import { toggleChemicalAction } from "@/actions/chemicals";
 import { ActionToast } from "@/components/shared/action-toast";
+import { ConfirmActionButton } from "@/components/shared/confirm-action-button";
+import {
+  AlertLevelBadge,
+  BatchStatusBadge,
+  HazardLevelBadge,
+  RequisitionStatusBadge,
+} from "@/components/shared/status-badges";
 import { Badge } from "@/components/ui/badge";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -29,27 +36,16 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import {
-  RequisitionStatus,
-} from "@/generated/prisma/client";
 import { requirePermission } from "@/lib/auth";
 import {
   getRemainingDays,
   getWarningLevel,
 } from "@/lib/domain/warning";
-import {
-  HAZARD_LEVEL_LABELS,
-} from "@/lib/hazard-labels";
 import { prisma } from "@/lib/prisma";
 import {
   hasPermission,
   PERMISSIONS,
 } from "@/lib/rbac";
-import {
-  BATCH_STATUS_LABELS,
-  REQUISITION_STATUS_LABELS,
-  WARNING_LEVEL_LABELS,
-} from "@/lib/status-labels";
 import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = {
@@ -76,20 +72,6 @@ function getFlash(
     return { tone: "error", text: error };
   }
   return null;
-}
-
-function requisitionVariant(status: RequisitionStatus) {
-  if (status === RequisitionStatus.REJECTED) {
-    return "destructive" as const;
-  }
-  if (
-    status === RequisitionStatus.APPROVED ||
-    status === RequisitionStatus.ISSUED ||
-    status === RequisitionStatus.USED
-  ) {
-    return "default" as const;
-  }
-  return "secondary" as const;
 }
 
 export default async function ChemicalDetailPage({
@@ -194,17 +176,7 @@ export default async function ChemicalDetailPage({
             <h1 className="text-2xl font-semibold tracking-tight">
               {chemical.name}
             </h1>
-            <Badge
-              variant={
-                chemical.hazardLevel === "HIGH_RISK"
-                  ? "destructive"
-                  : chemical.hazardLevel === "CONTROLLED"
-                    ? "secondary"
-                    : "outline"
-              }
-            >
-              {HAZARD_LEVEL_LABELS[chemical.hazardLevel]}
-            </Badge>
+            <HazardLevelBadge level={chemical.hazardLevel} />
             <Badge variant={chemical.enabled ? "default" : "outline"}>
               {chemical.enabled ? "启用" : "停用"}
             </Badge>
@@ -222,19 +194,35 @@ export default async function ChemicalDetailPage({
               <Pencil className="size-4" />
               编辑
             </Link>
-            <form action={toggleChemicalAction}>
+            <form
+              id="chemical-detail-toggle-form"
+              action={toggleChemicalAction}
+            >
               <input type="hidden" name="chemicalId" value={chemical.id} />
               <input
                 type="hidden"
                 name="returnTo"
                 value={`/chemicals/${chemical.id}`}
               />
-              <Button
-                type="submit"
+              <ConfirmActionButton
+                formId="chemical-detail-toggle-form"
+                label={chemical.enabled ? "停用" : "启用"}
+                title={
+                  chemical.enabled
+                    ? "确认停用该化学品？"
+                    : "确认启用该化学品？"
+                }
+                description={
+                  chemical.enabled
+                    ? "停用后该化学品不能再用于新申请，历史批次与记录将保留。"
+                    : "启用后该化学品会重新出现在可申请列表中。"
+                }
+                confirmLabel={chemical.enabled ? "确认停用" : "确认启用"}
                 variant={chemical.enabled ? "outline" : "default"}
-              >
-                {chemical.enabled ? "停用" : "启用"}
-              </Button>
+                confirmVariant={
+                  chemical.enabled ? "destructive" : "default"
+                }
+              />
             </form>
           </div>
         ) : null}
@@ -287,7 +275,8 @@ export default async function ChemicalDetailPage({
                 临期阈值 / 临近过期阈值
               </dt>
               <dd className="mt-1 text-sm">
-                {chemical.nearExpiryDays} 天 / {chemical.criticalExpiryDays} 天
+                L1 临期 {chemical.nearExpiryDays} 天 / L2 临近过期{" "}
+                {chemical.criticalExpiryDays} 天
               </dd>
             </div>
             <div>
@@ -377,22 +366,10 @@ export default async function ChemicalDetailPage({
                           </span>
                         </TableCell>
                         <TableCell>
-                          <Badge
-                            variant={
-                              level === "L3"
-                                ? "destructive"
-                                : level === "L2"
-                                  ? "secondary"
-                                  : "outline"
-                            }
-                          >
-                            {WARNING_LEVEL_LABELS[level]}
-                          </Badge>
+                          <AlertLevelBadge level={level} />
                         </TableCell>
                         <TableCell>
-                          <Badge variant="outline">
-                            {BATCH_STATUS_LABELS[batch.status]}
-                          </Badge>
+                          <BatchStatusBadge status={batch.status} />
                         </TableCell>
                       </TableRow>
                     );
@@ -452,11 +429,9 @@ export default async function ChemicalDetailPage({
                         {requisition.unit}
                       </TableCell>
                       <TableCell>
-                        <Badge
-                          variant={requisitionVariant(requisition.status)}
-                        >
-                          {REQUISITION_STATUS_LABELS[requisition.status]}
-                        </Badge>
+                        <RequisitionStatusBadge
+                          status={requisition.status}
+                        />
                       </TableCell>
                       <TableCell className="text-muted-foreground">
                         {format(requisition.createdAt, "yyyy-MM-dd HH:mm")}

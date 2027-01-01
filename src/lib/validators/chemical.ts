@@ -56,7 +56,7 @@ export const chemicalFormSchema = z
   .refine(
     (data) => data.criticalExpiryDays < data.nearExpiryDays,
     {
-      message: "临界过期阈值必须小于临期阈值",
+      message: "临近过期阈值必须小于临期阈值",
       path: ["criticalExpiryDays"],
     },
   );

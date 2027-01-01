@@ -4,8 +4,8 @@ import { useState } from "react";
 import { format } from "date-fns";
 
 import { createRequisitionAction } from "@/actions/requisitions";
+import { FormSubmitButton } from "@/components/shared/form-submit-button";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -243,9 +243,9 @@ export function RequisitionCreateForm({
       </div>
 
       <div className="flex justify-end">
-        <Button type="submit" disabled={!batch}>
+        <FormSubmitButton disabled={!batch} pendingText="提交中...">
           提交领用申请
-        </Button>
+        </FormSubmitButton>
       </div>
     </form>
   );

@@ -3,7 +3,7 @@
 import { useState } from "react";
 
 import { createWasteAction } from "@/actions/waste";
-import { Button } from "@/components/ui/button";
+import { FormSubmitButton } from "@/components/shared/form-submit-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -184,7 +184,9 @@ export function WasteCreateForm({
         <p className="text-xs text-muted-foreground">
           选择使用记录或批次后会自动带出化学品名称与单位；登记后状态为“已产生”，由安全员或管理员推进暂存、移交与处置。
         </p>
-        <Button type="submit">登记废液</Button>
+        <FormSubmitButton pendingText="登记中...">
+          登记废液
+        </FormSubmitButton>
       </div>
     </form>
   );

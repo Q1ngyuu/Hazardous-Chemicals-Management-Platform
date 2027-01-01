@@ -3,7 +3,8 @@ import Link from "next/link";
 import { ShieldCheck } from "lucide-react";
 
 import { saveRolePermissionsAction } from "@/actions/admin-permissions";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { FormSubmitButton } from "@/components/shared/form-submit-button";
+import { buttonVariants } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -176,7 +177,9 @@ export default async function AdminPermissionsPage({
             ))}
 
             <div className="flex justify-end border-t pt-4">
-              <Button type="submit">保存权限</Button>
+              <FormSubmitButton pendingText="保存中...">
+                保存权限
+              </FormSubmitButton>
             </div>
           </CardContent>
         </Card>

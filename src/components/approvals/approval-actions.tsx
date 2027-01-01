@@ -6,7 +6,7 @@ import {
   processApprovalAction,
   type ApprovalActionState,
 } from "@/actions/requisitions";
-import { Button } from "@/components/ui/button";
+import { ConfirmActionButton } from "@/components/shared/confirm-action-button";
 import { Textarea } from "@/components/ui/textarea";
 
 const initialState: ApprovalActionState = { error: null };
@@ -22,7 +22,11 @@ export function ApprovalActions({
   );
 
   return (
-    <form action={formAction} className="mt-4 space-y-2">
+    <form
+      id={`approval-form-${requisitionId}`}
+      action={formAction}
+      className="mt-4 space-y-2"
+    >
       <input type="hidden" name="requisitionId" value={requisitionId} />
       <div className="flex flex-wrap items-start gap-2">
         <Textarea
@@ -31,25 +35,30 @@ export function ApprovalActions({
           placeholder="审批意见（批准可选，驳回必填）"
           className="min-h-8 w-full sm:w-96"
         />
-        <Button
-          type="submit"
+        <ConfirmActionButton
+          formId={`approval-form-${requisitionId}`}
           name="action"
           value="APPROVE"
-          size="sm"
+          label="通过"
+          title="确认通过该领用申请？"
+          description="通过后将进入下一审批节点；若当前为最后一步，申请将进入待领用状态。"
+          confirmLabel="确认通过"
+          variant="default"
+          confirmVariant="default"
           disabled={pending}
-        >
-          通过
-        </Button>
-        <Button
-          type="submit"
+        />
+        <ConfirmActionButton
+          formId={`approval-form-${requisitionId}`}
           name="action"
           value="REJECT"
-          size="sm"
+          label="驳回"
+          title="确认驳回该领用申请？"
+          description="驳回后申请流程终止，请确认审批意见已填写完整。"
+          confirmLabel="确认驳回"
           variant="destructive"
+          confirmVariant="destructive"
           disabled={pending}
-        >
-          驳回
-        </Button>
+        />
       </div>
       {state.error ? (
         <p

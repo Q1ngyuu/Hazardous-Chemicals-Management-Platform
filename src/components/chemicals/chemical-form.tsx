@@ -1,6 +1,7 @@
 import Link from "next/link";
 
-import { Button, buttonVariants } from "@/components/ui/button";
+import { FormSubmitButton } from "@/components/shared/form-submit-button";
+import { buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -140,7 +141,7 @@ export function ChemicalForm({
           />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="chem-near">临期阈值 nearExpiryDays（天）</Label>
+          <Label htmlFor="chem-near">临期阈值（天）</Label>
           <Input
             id="chem-near"
             name="nearExpiryDays"
@@ -153,7 +154,7 @@ export function ChemicalForm({
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="chem-critical">
-            临近过期阈值 criticalExpiryDays（天）
+            临近过期阈值（天）
           </Label>
           <Input
             id="chem-critical"
@@ -165,7 +166,7 @@ export function ChemicalForm({
             required
           />
           <p className="text-xs text-muted-foreground">
-            criticalExpiryDays 必须小于 nearExpiryDays。
+            临近过期阈值必须小于临期阈值。
           </p>
         </div>
         <div className="space-y-1.5">
@@ -201,9 +202,9 @@ export function ChemicalForm({
         >
           取消
         </Link>
-        <Button type="submit">
+        <FormSubmitButton pendingText="保存中...">
           {editMode ? "保存修改" : "新增化学品"}
-        </Button>
+        </FormSubmitButton>
       </div>
     </form>
   );

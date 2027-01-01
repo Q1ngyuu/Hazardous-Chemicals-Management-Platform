@@ -4,7 +4,16 @@ import { format } from "date-fns";
 import { Boxes, PackagePlus, Search } from "lucide-react";
 
 import { ActionToast } from "@/components/shared/action-toast";
-import { Badge } from "@/components/ui/badge";
+import { FormSubmitButton } from "@/components/shared/form-submit-button";
+import {
+  AlertLevelBadge,
+  BatchStatusBadge,
+  HazardLevelBadge,
+} from "@/components/shared/status-badges";
+import {
+  Pagination,
+  TableEmpty,
+} from "@/components/shared/table-states";
 import { buttonVariants } from "@/components/ui/button";
 import {
   Card,
@@ -28,17 +37,11 @@ import {
 import { requirePermission } from "@/lib/auth";
 import type { ComputedWarningLevel } from "@/lib/domain/warning";
 import {
-  HAZARD_LEVEL_LABELS,
-} from "@/lib/hazard-labels";
-import {
   hasPermission,
   PERMISSIONS,
 } from "@/lib/rbac";
 import { listBatches } from "@/lib/services/batch.service";
-import {
-  BATCH_STATUS_LABELS,
-  WARNING_LEVEL_LABELS,
-} from "@/lib/status-labels";
+import { BATCH_STATUS_LABELS } from "@/lib/status-labels";
 import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = {
@@ -80,12 +83,6 @@ function buildHref(filters: BatchFilters, page: number): string {
   if (page > 1) query.set("page", String(page));
   const suffix = query.toString();
   return suffix ? `/batches?${suffix}` : "/batches";
-}
-
-function warningVariant(level: ComputedWarningLevel) {
-  if (level === "L3") return "destructive" as const;
-  if (level === "L2") return "secondary" as const;
-  return "outline" as const;
 }
 
 const STATUS_VALUES = Object.values(BatchStatus);
@@ -213,12 +210,9 @@ export default async function BatchesPage({
               <option value="NORMAL">无预警</option>
             </select>
             <div className="flex gap-2">
-              <button
-                type="submit"
-                className={cn(buttonVariants({ size: "sm" }))}
-              >
+              <FormSubmitButton size="sm" pendingText="筛选中...">
                 筛选
-              </button>
+              </FormSubmitButton>
               <Link
                 href="/batches"
                 className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
@@ -246,14 +240,7 @@ export default async function BatchesPage({
               </TableHeader>
               <TableBody>
                 {result.items.length === 0 ? (
-                  <TableRow>
-                    <TableCell
-                      colSpan={10}
-                      className="py-10 text-center text-muted-foreground"
-                    >
-                      未找到符合条件的批次
-                    </TableCell>
-                  </TableRow>
+                  <TableEmpty colSpan={10}>未找到符合条件的批次</TableEmpty>
                 ) : (
                   result.items.map((batch) => (
                     <TableRow key={batch.id}>
@@ -272,17 +259,7 @@ export default async function BatchesPage({
                         </div>
                       </TableCell>
                       <TableCell>
-                        <Badge
-                          variant={
-                            batch.hazardLevel === "HIGH_RISK"
-                              ? "destructive"
-                              : batch.hazardLevel === "CONTROLLED"
-                                ? "secondary"
-                                : "outline"
-                          }
-                        >
-                          {HAZARD_LEVEL_LABELS[batch.hazardLevel]}
-                        </Badge>
+                        <HazardLevelBadge level={batch.hazardLevel} />
                       </TableCell>
                       <TableCell>
                         {batch.availableQuantity} / {batch.initialQuantity}
@@ -304,14 +281,10 @@ export default async function BatchesPage({
                         </span>
                       </TableCell>
                       <TableCell>
-                        <Badge variant="outline">
-                          {BATCH_STATUS_LABELS[batch.status]}
-                        </Badge>
+                        <BatchStatusBadge status={batch.status} />
                       </TableCell>
                       <TableCell>
-                        <Badge variant={warningVariant(batch.warningLevel)}>
-                          {WARNING_LEVEL_LABELS[batch.warningLevel]}
-                        </Badge>
+                        <AlertLevelBadge level={batch.warningLevel} />
                       </TableCell>
                     </TableRow>
                   ))
@@ -320,29 +293,12 @@ export default async function BatchesPage({
             </Table>
           </div>
 
-          <div className="flex items-center justify-between">
-            <span className="text-sm text-muted-foreground">
-              第 {result.page} / {result.totalPages} 页，共 {result.total} 条
-            </span>
-            <div className="flex gap-2">
-              {result.page > 1 ? (
-                <Link
-                  href={buildHref(filters, result.page - 1)}
-                  className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
-                >
-                  上一页
-                </Link>
-              ) : null}
-              {result.page < result.totalPages ? (
-                <Link
-                  href={buildHref(filters, result.page + 1)}
-                  className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
-                >
-                  下一页
-                </Link>
-              ) : null}
-            </div>
-          </div>
+          <Pagination
+            page={result.page}
+            totalPages={result.totalPages}
+            total={result.total}
+            buildHref={(page) => buildHref(filters, page)}
+          />
         </CardContent>
       </Card>
     </div>

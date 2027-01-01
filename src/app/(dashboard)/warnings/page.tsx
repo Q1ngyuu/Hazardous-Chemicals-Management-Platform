@@ -13,8 +13,14 @@ import {
 } from "@/actions/alerts";
 import { createBatchScrapWasteAction } from "@/actions/waste";
 import { ActionToast } from "@/components/shared/action-toast";
+import { ConfirmActionButton } from "@/components/shared/confirm-action-button";
+import { FormSubmitButton } from "@/components/shared/form-submit-button";
+import {
+  AlertLevelBadge,
+  AlertStatusBadge,
+  BatchStatusBadge,
+} from "@/components/shared/status-badges";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -42,7 +48,6 @@ import {
 import { getWarningSyncFlash } from "@/lib/warning-sync-flash";
 import {
   ALERT_STATUS_LABELS,
-  BATCH_STATUS_LABELS,
   WARNING_LEVEL_LABELS,
 } from "@/lib/status-labels";
 import { cn } from "@/lib/utils";
@@ -69,18 +74,6 @@ function getFlash(params: {
     return { tone: "success", text: "预警处理已保存" };
   }
   return getWarningSyncFlash(params);
-}
-
-function levelVariant(level: WarningLevel) {
-  if (level === WarningLevel.L3) return "destructive" as const;
-  if (level === WarningLevel.L2) return "secondary" as const;
-  return "outline" as const;
-}
-
-function statusVariant(status: AlertStatus) {
-  if (status === AlertStatus.RESOLVED) return "outline" as const;
-  if (status === AlertStatus.ACKNOWLEDGED) return "secondary" as const;
-  return "destructive" as const;
 }
 
 export default async function WarningsPage({
@@ -165,7 +158,7 @@ export default async function WarningsPage({
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">过期预警</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            按 Asia/Shanghai 自然日计算剩余天数：L1 为临界期提示，L2 为临近过期预警，L3 为过期锁定。预警级别仅由数据计算得出。
+            按上海自然日计算剩余天数：L1 为临界期提示，L2 为临近过期预警，L3 为过期锁定。预警级别仅由数据计算得出。
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
             最近扫描：
@@ -177,10 +170,10 @@ export default async function WarningsPage({
         {canManage ? (
           <form action={syncWarningsAction}>
             <input type="hidden" name="returnTo" value="warnings" />
-            <Button type="submit">
+            <FormSubmitButton pendingText="同步中...">
               <RefreshCw className="size-4" />
               立即同步预警
-            </Button>
+            </FormSubmitButton>
           </form>
         ) : null}
       </div>
@@ -255,9 +248,9 @@ export default async function WarningsPage({
                 ))}
               </select>
             </div>
-            <Button type="submit" size="sm">
+            <FormSubmitButton size="sm" pendingText="筛选中...">
               筛选
-            </Button>
+            </FormSubmitButton>
             <a
               href="/warnings"
               className="inline-flex h-8 items-center rounded-lg border border-input px-3 text-sm hover:bg-muted"
@@ -273,16 +266,14 @@ export default async function WarningsPage({
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <ShieldAlert className="size-4" />
-              {WARNING_LEVEL_LABELS[group.level]}
-              <Badge variant={levelVariant(group.level)}>
-                {group.alerts.length} 条
-              </Badge>
+              <AlertLevelBadge level={group.level} />
+              <Badge variant="outline">{group.alerts.length} 条</Badge>
             </CardTitle>
             <CardDescription>
               {group.level === WarningLevel.L1
-                ? "criticalExpiryDays < 剩余天数 ≤ nearExpiryDays"
+                ? "临界期阈值 < 剩余天数 ≤ 临期阈值"
                 : group.level === WarningLevel.L2
-                  ? "0 ≤ 剩余天数 ≤ criticalExpiryDays"
+                  ? "0 ≤ 剩余天数 ≤ 临界期阈值"
                   : "剩余天数小于 0，批次已锁定，禁止领用与出库"}
             </CardDescription>
           </CardHeader>
@@ -331,12 +322,8 @@ export default async function WarningsPage({
                           <span className="font-mono text-xs text-muted-foreground">
                             {alert.batch.batchNo}
                           </span>
-                          <Badge variant={levelVariant(alert.level)}>
-                            {WARNING_LEVEL_LABELS[alert.level]}
-                          </Badge>
-                          <Badge variant={statusVariant(alert.status)}>
-                            {ALERT_STATUS_LABELS[alert.status]}
-                          </Badge>
+                          <AlertLevelBadge level={alert.level} />
+                          <AlertStatusBadge status={alert.status} />
                         </div>
                         <p className="text-sm">{alert.message}</p>
                         <dl className="grid gap-x-6 gap-y-1 text-xs text-muted-foreground sm:grid-cols-2 xl:grid-cols-4">
@@ -375,7 +362,7 @@ export default async function WarningsPage({
                           <div>
                             <dt className="inline">批次状态：</dt>
                             <dd className="inline">
-                              {BATCH_STATUS_LABELS[alert.batch.status]}
+                              <BatchStatusBadge status={alert.batch.status} />
                             </dd>
                           </div>
                           <div>
@@ -399,6 +386,7 @@ export default async function WarningsPage({
 
                     {canAcknowledge || canResolve ? (
                       <form
+                        id={`alert-handle-${alert.id}`}
                         action={handleAlertAction}
                         className="mt-4 flex flex-wrap items-start gap-2"
                       >
@@ -417,25 +405,30 @@ export default async function WarningsPage({
                           className="min-h-8 w-full sm:w-80"
                         />
                         {canAcknowledge ? (
-                          <Button
-                            type="submit"
+                          <ConfirmActionButton
+                            formId={`alert-handle-${alert.id}`}
                             name="action"
                             value="ACK"
-                            size="sm"
+                            label="确认"
+                            title="确认该预警？"
+                            description="确认后预警进入已确认状态，仍需后续处理；L3 预警不会因此解除批次锁定。"
+                            confirmLabel="确认预警"
                             variant="outline"
-                          >
-                            确认
-                          </Button>
+                            confirmVariant="default"
+                          />
                         ) : null}
                         {canResolve ? (
-                          <Button
-                            type="submit"
+                          <ConfirmActionButton
+                            formId={`alert-handle-${alert.id}`}
                             name="action"
                             value="RESOLVE"
-                            size="sm"
-                          >
-                            标记已解决
-                          </Button>
+                            label="标记已解决"
+                            title="确认标记该预警为已解决？"
+                            description="请确认预警对应的风险已消除，处理说明将写入审计日志。"
+                            confirmLabel="确认解决"
+                            variant="destructive"
+                            confirmVariant="destructive"
+                          />
                         ) : null}
                       </form>
                     ) : null}
@@ -455,6 +448,7 @@ export default async function WarningsPage({
                           </Link>
                         ) : (
                           <form
+                            id={`scrap-batch-${alert.batch.id}`}
                             action={createBatchScrapWasteAction}
                             className="flex flex-wrap items-center justify-between gap-3"
                           >
@@ -466,9 +460,15 @@ export default async function WarningsPage({
                             <span className="text-muted-foreground">
                               创建一条“废弃试剂”报废记录，完成处置后将自动报废该批次并关闭预警。
                             </span>
-                            <Button type="submit" size="sm" variant="destructive">
-                              报废处置
-                            </Button>
+                            <ConfirmActionButton
+                              formId={`scrap-batch-${alert.batch.id}`}
+                              label="报废处置"
+                              title="确认创建过期批次报废记录？"
+                              description="将创建一条“废弃试剂”报废记录；完成暂存、移交与处置后，系统自动报废该批次并关闭预警。"
+                              confirmLabel="确认创建"
+                              variant="destructive"
+                              confirmVariant="destructive"
+                            />
                           </form>
                         )}
                       </div>

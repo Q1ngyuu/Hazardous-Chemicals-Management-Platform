@@ -4,8 +4,10 @@ import { endOfDay, format, isValid, parseISO, startOfDay } from "date-fns";
 import { Plus, Recycle } from "lucide-react";
 
 import { ActionToast } from "@/components/shared/action-toast";
-import { Badge } from "@/components/ui/badge";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { FormSubmitButton } from "@/components/shared/form-submit-button";
+import { WasteStatusBadge } from "@/components/shared/status-badges";
+import { TableEmpty } from "@/components/shared/table-states";
+import { buttonVariants } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -252,7 +254,7 @@ export default async function WastePage({
               />
             </div>
             <div className="flex items-end gap-2">
-              <Button type="submit">筛选</Button>
+              <FormSubmitButton pendingText="筛选中...">筛选</FormSubmitButton>
               <Link
                 href="/waste"
                 className={buttonVariants({ variant: "outline" })}
@@ -290,14 +292,9 @@ export default async function WastePage({
               </TableHeader>
               <TableBody>
                 {wasteRecords.length === 0 ? (
-                  <TableRow>
-                    <TableCell
-                      colSpan={9}
-                      className="py-8 text-center text-muted-foreground"
-                    >
-                      暂无可查看的废液记录
-                    </TableCell>
-                  </TableRow>
+                  <TableEmpty colSpan={9}>
+                    暂无可查看的废液记录
+                  </TableEmpty>
                 ) : (
                   wasteRecords.map((waste) => (
                     <TableRow key={waste.id}>
@@ -320,9 +317,7 @@ export default async function WastePage({
                       </TableCell>
                       <TableCell>{waste.storageLocation ?? "-"}</TableCell>
                       <TableCell>
-                        <Badge variant="outline">
-                          {WASTE_STATUS_LABELS[waste.status]}
-                        </Badge>
+                        <WasteStatusBadge status={waste.status} />
                       </TableCell>
                       <TableCell className="text-xs">
                         {waste.batch ? (

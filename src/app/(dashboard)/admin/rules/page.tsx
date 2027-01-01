@@ -6,8 +6,8 @@ import {
   saveApprovalRulesAction,
   saveQuotaRulesAction,
 } from "@/actions/admin-rules";
+import { FormSubmitButton } from "@/components/shared/form-submit-button";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -214,7 +214,9 @@ export default async function AdminRulesPage({
             })}
 
             <div className="flex justify-end border-t pt-4">
-              <Button type="submit">保存审批链</Button>
+              <FormSubmitButton pendingText="保存中...">
+                保存审批链
+              </FormSubmitButton>
             </div>
           </CardContent>
         </Card>
@@ -291,7 +293,9 @@ export default async function AdminRulesPage({
             ))}
 
             <div className="flex justify-end border-t pt-4">
-              <Button type="submit">保存额度规则</Button>
+              <FormSubmitButton pendingText="保存中...">
+                保存额度规则
+              </FormSubmitButton>
             </div>
           </CardContent>
         </Card>

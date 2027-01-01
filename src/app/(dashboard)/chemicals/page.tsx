@@ -4,8 +4,15 @@ import { FlaskConical, Plus, Search } from "lucide-react";
 
 import { toggleChemicalAction } from "@/actions/chemicals";
 import { ActionToast } from "@/components/shared/action-toast";
+import { ConfirmActionButton } from "@/components/shared/confirm-action-button";
+import { FormSubmitButton } from "@/components/shared/form-submit-button";
+import { HazardLevelBadge } from "@/components/shared/status-badges";
+import {
+  Pagination,
+  TableEmpty,
+} from "@/components/shared/table-states";
 import { Badge } from "@/components/ui/badge";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -257,9 +264,9 @@ export default async function ChemicalsPage({
                 <option value="true">启用</option>
                 <option value="false">停用</option>
               </select>
-              <Button type="submit" size="sm">
+              <FormSubmitButton size="sm" pendingText="筛选中...">
                 筛选
-              </Button>
+              </FormSubmitButton>
               <Link
                 href="/chemicals"
                 className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
@@ -285,14 +292,7 @@ export default async function ChemicalsPage({
               </TableHeader>
               <TableBody>
                 {chemicals.length === 0 ? (
-                  <TableRow>
-                    <TableCell
-                      colSpan={8}
-                      className="py-10 text-center text-muted-foreground"
-                    >
-                      未找到符合条件的化学品
-                    </TableCell>
-                  </TableRow>
+                  <TableEmpty colSpan={8}>未找到符合条件的化学品</TableEmpty>
                 ) : (
                   chemicals.map((chemical) => (
                     <TableRow key={chemical.id}>
@@ -310,21 +310,11 @@ export default async function ChemicalsPage({
                       <TableCell>{chemical.casNo ?? "-"}</TableCell>
                       <TableCell>{chemical.category}</TableCell>
                       <TableCell>
-                        <Badge
-                          variant={
-                            chemical.hazardLevel === "HIGH_RISK"
-                              ? "destructive"
-                              : chemical.hazardLevel === "CONTROLLED"
-                                ? "secondary"
-                                : "outline"
-                          }
-                        >
-                          {HAZARD_LEVEL_LABELS[chemical.hazardLevel]}
-                        </Badge>
+                        <HazardLevelBadge level={chemical.hazardLevel} />
                       </TableCell>
                       <TableCell>{chemical.unit}</TableCell>
                       <TableCell className="text-xs">
-                        L1 {chemical.nearExpiryDays} 天 / L2{" "}
+                        L1 临期 {chemical.nearExpiryDays} 天 / L2 临近过期{" "}
                         {chemical.criticalExpiryDays} 天
                       </TableCell>
                       <TableCell>
@@ -352,7 +342,10 @@ export default async function ChemicalsPage({
                               >
                                 编辑
                               </Link>
-                              <form action={toggleChemicalAction}>
+                              <form
+                                id={`chemical-toggle-${chemical.id}`}
+                                action={toggleChemicalAction}
+                              >
                                 <input
                                   type="hidden"
                                   name="chemicalId"
@@ -363,15 +356,29 @@ export default async function ChemicalsPage({
                                   name="returnTo"
                                   value={currentHref}
                                 />
-                                <Button
-                                  type="submit"
-                                  size="sm"
+                                <ConfirmActionButton
+                                  formId={`chemical-toggle-${chemical.id}`}
+                                  label={chemical.enabled ? "停用" : "启用"}
+                                  title={
+                                    chemical.enabled
+                                      ? "确认停用该化学品？"
+                                      : "确认启用该化学品？"
+                                  }
+                                  description={
+                                    chemical.enabled
+                                      ? "停用后该化学品不能再用于新申请，历史批次与记录将保留。"
+                                      : "启用后该化学品会重新出现在可申请列表中。"
+                                  }
+                                  confirmLabel={
+                                    chemical.enabled ? "确认停用" : "确认启用"
+                                  }
                                   variant={
                                     chemical.enabled ? "outline" : "default"
                                   }
-                                >
-                                  {chemical.enabled ? "停用" : "启用"}
-                                </Button>
+                                  confirmVariant={
+                                    chemical.enabled ? "destructive" : "default"
+                                  }
+                                />
                               </form>
                             </>
                           ) : null}
@@ -384,29 +391,12 @@ export default async function ChemicalsPage({
             </Table>
           </div>
 
-          <div className="flex items-center justify-between">
-            <span className="text-sm text-muted-foreground">
-              第 {page} / {totalPages} 页，共 {total} 条
-            </span>
-            <div className="flex gap-2">
-              {page > 1 ? (
-                <Link
-                  href={buildHref(filters, page - 1)}
-                  className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
-                >
-                  上一页
-                </Link>
-              ) : null}
-              {page < totalPages ? (
-                <Link
-                  href={buildHref(filters, page + 1)}
-                  className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
-                >
-                  下一页
-                </Link>
-              ) : null}
-            </div>
-          </div>
+          <Pagination
+            page={page}
+            totalPages={totalPages}
+            total={total}
+            buildHref={(nextPage) => buildHref(filters, nextPage)}
+          />
         </CardContent>
       </Card>
     </div>

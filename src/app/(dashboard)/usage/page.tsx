@@ -4,7 +4,8 @@ import { endOfDay, format, isValid, parseISO, startOfDay } from "date-fns";
 import { ClipboardList, FilePenLine } from "lucide-react";
 
 import { ActionToast } from "@/components/shared/action-toast";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { FormSubmitButton } from "@/components/shared/form-submit-button";
+import { buttonVariants } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -232,7 +233,7 @@ export default async function UsagePage({
               />
             </div>
             <div className="flex items-end gap-2">
-              <Button type="submit">筛选</Button>
+              <FormSubmitButton pendingText="筛选中...">筛选</FormSubmitButton>
               <Link
                 href="/usage"
                 className={buttonVariants({ variant: "outline" })}
