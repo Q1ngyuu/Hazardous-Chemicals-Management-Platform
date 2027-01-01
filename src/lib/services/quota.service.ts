@@ -1,12 +1,13 @@
-import { endOfMonth, startOfMonth } from "date-fns";
-
 import {
   HazardLevel,
   RequisitionStatus,
   type Prisma,
   type PrismaClient,
 } from "@/generated/prisma/client";
-import type { ResolvedQuota } from "@/lib/domain/quota";
+import {
+  getQuotaMonthRange,
+  type ResolvedQuota,
+} from "@/lib/domain/quota";
 import { BusinessError } from "@/lib/services/business-error";
 
 type QuotaClient = Prisma.TransactionClient | PrismaClient;
@@ -17,13 +18,11 @@ function monthlyWhere(input: {
   now: Date;
   excludeRequisitionId?: string;
 }): Prisma.RequisitionWhereInput {
+  const range = getQuotaMonthRange(input.now);
   return {
     applicantId: input.applicantId,
     chemical: { hazardLevel: input.hazardLevel },
-    createdAt: {
-      gte: startOfMonth(input.now),
-      lte: endOfMonth(input.now),
-    },
+    createdAt: { gte: range.start, lte: range.end },
     status: {
       notIn: [RequisitionStatus.REJECTED, RequisitionStatus.CANCELLED],
     },
@@ -57,13 +56,11 @@ export async function getMonthlyUsedByHazardLevel(
     excludeRequisitionId?: string;
   },
 ): Promise<Record<HazardLevel, number>> {
+  const range = getQuotaMonthRange(input.now);
   const rows = await client.requisition.findMany({
     where: {
       applicantId: input.applicantId,
-      createdAt: {
-        gte: startOfMonth(input.now),
-        lte: endOfMonth(input.now),
-      },
+      createdAt: { gte: range.start, lte: range.end },
       status: {
         notIn: [
           RequisitionStatus.REJECTED,

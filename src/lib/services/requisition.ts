@@ -11,6 +11,11 @@ import {
   getNextRequisitionStatus,
   getStatusForCurrentStep,
 } from "@/lib/domain/lifecycle";
+import {
+  formatDailyNumber,
+  getNextDailySequence,
+  getShanghaiDateStamp,
+} from "@/lib/domain/numbering";
 import { resolveQuota } from "@/lib/domain/quota";
 import {
   assertTransition,
@@ -65,19 +70,6 @@ function parseDecimal3(
   return amount.toFixed(3);
 }
 
-const SHANGHAI_DATE_FORMATTER = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "Asia/Shanghai",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-});
-
-function getShanghaiDateStamp(date: Date): string {
-  const parts = SHANGHAI_DATE_FORMATTER.formatToParts(date);
-  const values = new Map(parts.map((part) => [part.type, part.value]));
-  return `${values.get("year")}${values.get("month")}${values.get("day")}`;
-}
-
 async function generateRequisitionNo(
   tx: Prisma.TransactionClient,
   now: Date,
@@ -87,11 +79,13 @@ async function generateRequisitionNo(
     where: { requisitionNo: { startsWith: prefix } },
     select: { requisitionNo: true },
   });
-  const maxSequence = existing.reduce((max, item) => {
-    const sequence = Number(item.requisitionNo.slice(prefix.length));
-    return Number.isInteger(sequence) && sequence > max ? sequence : max;
-  }, 0);
-  return `${prefix}${String(maxSequence + 1).padStart(4, "0")}`;
+  return formatDailyNumber(
+    prefix,
+    getNextDailySequence(
+      existing.map((item) => item.requisitionNo),
+      prefix,
+    ),
+  );
 }
 
 function isRetryableTransactionError(error: unknown): boolean {

@@ -6,6 +6,11 @@ import {
   WasteStatus,
   type Prisma,
 } from "@/generated/prisma/client";
+import {
+  formatDailyNumber,
+  getNextDailySequence,
+  getShanghaiDateStamp,
+} from "@/lib/domain/numbering";
 import { assertTransition } from "@/lib/domain/state-machine";
 import { getNextWasteStatus } from "@/lib/domain/waste";
 import { isExpired } from "@/lib/domain/warning";
@@ -30,19 +35,6 @@ export type WasteActor = {
   role: Role;
 };
 
-const SHANGHAI_DATE_FORMATTER = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "Asia/Shanghai",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-});
-
-function getShanghaiDateStamp(date: Date): string {
-  const parts = SHANGHAI_DATE_FORMATTER.formatToParts(date);
-  const values = new Map(parts.map((part) => [part.type, part.value]));
-  return `${values.get("year")}${values.get("month")}${values.get("day")}`;
-}
-
 async function generateWasteNo(
   tx: Prisma.TransactionClient,
   now: Date,
@@ -52,11 +44,13 @@ async function generateWasteNo(
     where: { wasteNo: { startsWith: prefix } },
     select: { wasteNo: true },
   });
-  const maxSequence = existing.reduce((max, item) => {
-    const sequence = Number(item.wasteNo.slice(prefix.length));
-    return Number.isInteger(sequence) && sequence > max ? sequence : max;
-  }, 0);
-  return `${prefix}${String(maxSequence + 1).padStart(4, "0")}`;
+  return formatDailyNumber(
+    prefix,
+    getNextDailySequence(
+      existing.map((item) => item.wasteNo),
+      prefix,
+    ),
+  );
 }
 
 function isRetryableTransactionError(error: unknown): boolean {

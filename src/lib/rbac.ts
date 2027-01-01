@@ -310,6 +310,40 @@ export function parseApproverRoles(value: unknown): Role[] {
 }
 
 /**
+ * 纯函数：读取审批规则在指定步骤要求的角色。
+ */
+export function getApprovalStepRole(
+  rule: ApprovalRuleLike,
+  step: number,
+): Role | null {
+  if (!rule.enabled || !Number.isInteger(step) || step < 1) {
+    return null;
+  }
+  return parseApproverRoles(rule.approverRoles)[step - 1] ?? null;
+}
+
+/**
+ * 纯函数：结合权限码集合判断某角色是否具备审批资格。
+ * 用于审批步骤判定与单元测试，不查询数据库。
+ */
+export function canRoleApprove(
+  role: Role,
+  permissionCodes: Iterable<string>,
+): boolean {
+  const codes = new Set(permissionCodes);
+  if (role === Role.TEACHER) {
+    return codes.has(PERMISSIONS.APPROVAL_TEACHER);
+  }
+  if (role === Role.SAFETY_OFFICER) {
+    return codes.has(PERMISSIONS.APPROVAL_SAFETY);
+  }
+  if (role === Role.ADMIN) {
+    return codes.has(PERMISSIONS.APPROVAL_READ);
+  }
+  return false;
+}
+
+/**
  * 解析某一危化品等级的审批链。规则未启用或未配置时返回空数组。
  */
 export async function getApprovalChain(
@@ -406,26 +440,14 @@ export async function canApproveStep(
   step: number,
   user: RbacUser,
 ): Promise<boolean> {
-  if (!rule.enabled || !Number.isInteger(step) || step < 1) {
-    return false;
-  }
-
-  const chain = parseApproverRoles(rule.approverRoles);
-  const expectedRole = chain[step - 1];
+  const expectedRole = getApprovalStepRole(rule, step);
   if (!expectedRole || expectedRole !== user.role) {
     return false;
   }
-
-  if (expectedRole === Role.TEACHER) {
-    return hasPermission(user, PERMISSIONS.APPROVAL_TEACHER);
-  }
-  if (expectedRole === Role.SAFETY_OFFICER) {
-    return hasPermission(user, PERMISSIONS.APPROVAL_SAFETY);
-  }
-  if (expectedRole === Role.ADMIN) {
-    return hasPermission(user, PERMISSIONS.APPROVAL_READ);
-  }
-  return false;
+  return canRoleApprove(
+    expectedRole,
+    await getRolePermissionCodes(user.role),
+  );
 }
 
 export async function canConfirmIssue(
