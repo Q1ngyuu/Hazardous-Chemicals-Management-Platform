@@ -7,4 +7,5 @@
 - 数据库设计与接口说明
 - 测试记录与部署文档
 - 黑盒测试用例：[test-cases.md](test-cases.md)
+- 安全加固与越权测试记录：[security-test.md](security-test.md)
 - 界面截图：`screenshots/`（登录、四类角色工作台、预警、报表、领用列表）
