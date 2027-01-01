@@ -906,7 +906,7 @@ async function upsertInventoryTransaction(input: {
   });
 }
 
-async function upsertAuditLog(seed: AuditSeed, user: SeedUser) {
+async function ensureAuditLog(seed: AuditSeed, user: SeedUser) {
   const data = {
     userId: user.id,
     userName: user.name,
@@ -920,11 +920,14 @@ async function upsertAuditLog(seed: AuditSeed, user: SeedUser) {
     createdAt: daysAgo(seed.createdDaysAgo),
   };
 
-  await prisma.auditLog.upsert({
+  // 审计日志不可修改，种子脚本只补充缺失记录，不覆盖已有记录。
+  const existing = await prisma.auditLog.findUnique({
     where: { id: seed.id },
-    update: data,
-    create: { id: seed.id, ...data },
+    select: { id: true },
   });
+  if (!existing) {
+    await prisma.auditLog.create({ data: { id: seed.id, ...data } });
+  }
 }
 
 async function main() {
@@ -1731,7 +1734,7 @@ async function main() {
 
   for (const seed of auditSeeds) {
     const actor = getOrThrow(userMap, seed.actorUsername, "用户");
-    await upsertAuditLog(seed, actor);
+    await ensureAuditLog(seed, actor);
   }
 
   const [

@@ -13,7 +13,8 @@ export default function RootError({
   reset: () => void;
 }) {
   useEffect(() => {
-    console.error(error);
+    // 只记录摘要，不向浏览器控制台输出错误堆栈或业务数据。
+    console.error("页面加载失败", error.digest ?? "");
   }, [error]);
 
   return (

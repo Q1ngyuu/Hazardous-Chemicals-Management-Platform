@@ -39,6 +39,11 @@ import { prisma } from "@/lib/prisma";
 import { PERMISSIONS } from "@/lib/rbac";
 import { ROLE_LABELS } from "@/lib/role-labels";
 import { cn } from "@/lib/utils";
+import {
+  dateTextParamSchema,
+  filterTextParamSchema,
+  pageParamSchema,
+} from "@/lib/validators/query";
 
 export const metadata: Metadata = {
   title: "审计日志 | 实验室危险化学品管理平台",
@@ -68,14 +73,12 @@ export default async function AuditLogsPage({
 }) {
   await requirePermission(PERMISSIONS.AUDIT_READ);
   const params = await searchParams;
-  const fromDate = parseDateFilter(params.from);
-  const toDate = parseDateFilter(params.to);
-  const moduleFilter = params.module?.trim() ?? "";
-  const actionFilter = params.action?.trim() ?? "";
-  const userFilter = params.user?.trim() ?? "";
-  const requestedPage = Number(params.page ?? "1");
-  const page =
-    Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+  const fromDate = parseDateFilter(dateTextParamSchema.parse(params.from));
+  const toDate = parseDateFilter(dateTextParamSchema.parse(params.to));
+  const moduleFilter = filterTextParamSchema.parse(params.module) ?? "";
+  const actionFilter = filterTextParamSchema.parse(params.action) ?? "";
+  const userFilter = filterTextParamSchema.parse(params.user) ?? "";
+  const page = pageParamSchema.parse(params.page) ?? 1;
 
   const and: Prisma.AuditLogWhereInput[] = [];
   if (fromDate || toDate) {

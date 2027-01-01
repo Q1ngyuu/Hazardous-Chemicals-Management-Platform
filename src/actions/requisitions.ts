@@ -20,6 +20,32 @@ import {
 const idSchema = z.string().min(1);
 const actionSchema = z.enum([ApprovalAction.APPROVE, ApprovalAction.REJECT]);
 
+const quantitySchema = z
+  .string()
+  .trim()
+  .max(20)
+  .regex(/^\d+(\.\d{1,3})?$/, "领用数量必须是最多三位小数的非负数");
+const createSchema = z.object({
+  batchId: z.string().trim().min(1).max(100),
+  quantity: quantitySchema,
+  purpose: z.string().trim().min(1, "请填写领用用途").max(500, "领用用途不能超过 500 个字符"),
+  projectName: z.string().trim().max(200).optional(),
+  expectedReturnDate: z.string().trim().max(10).optional(),
+});
+const approvalSchema = z.object({
+  comment: z.string().trim().max(500, "审批意见不能超过 500 个字符").optional(),
+});
+const usageSchema = z.object({
+  requisitionId: z.string().trim().min(1),
+  usedQuantity: z
+    .string()
+    .trim()
+    .max(20)
+    .regex(/^\d+(\.\d{1,3})?$/, "实际使用量必须是最多三位小数的非负数"),
+  usageDate: z.string().trim().min(1).max(10),
+  remark: z.string().trim().max(500, "使用备注不能超过 500 个字符").optional(),
+});
+
 export type ApprovalActionState = {
   error: string | null;
 };
@@ -44,11 +70,6 @@ function resolveReturnTo(
   return fallback;
 }
 
-function field(formData: FormData, name: string): string {
-  const value = formData.get(name);
-  return typeof value === "string" ? value : "";
-}
-
 function parseDateField(value: string): Date | null {
   if (!value) {
     return null;
@@ -59,9 +80,17 @@ function parseDateField(value: string): Date | null {
 
 export async function createRequisitionAction(formData: FormData): Promise<void> {
   const actor = await requirePermission(PERMISSIONS.REQUISITION_CREATE);
-  const expectedReturnRaw = field(formData, "expectedReturnDate");
-  const expectedReturnDate = parseDateField(expectedReturnRaw);
-  if (expectedReturnRaw && !expectedReturnDate) {
+  const parsed = createSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) {
+    redirect(
+      `/requisitions/new?error=${encodeURIComponent(
+        parsed.error.issues[0]?.message ?? "请求参数无效",
+      )}`,
+    );
+  }
+  const data = parsed.data;
+  const expectedReturnDate = parseDateField(data.expectedReturnDate ?? "");
+  if (data.expectedReturnDate && !expectedReturnDate) {
     redirect("/requisitions/new?error=预计归还日期格式无效");
   }
 
@@ -69,10 +98,10 @@ export async function createRequisitionAction(formData: FormData): Promise<void>
   try {
     requisition = await createRequisition({
       actor,
-      batchId: field(formData, "batchId"),
-      quantity: field(formData, "quantity"),
-      purpose: field(formData, "purpose"),
-      projectName: field(formData, "projectName") || null,
+      batchId: data.batchId,
+      quantity: data.quantity,
+      purpose: data.purpose,
+      projectName: data.projectName || null,
       expectedReturnDate,
       ip: await getAuditIp(),
     });
@@ -122,7 +151,10 @@ export async function processApprovalAction(
   const actor = await requirePermission(PERMISSIONS.APPROVAL_READ);
   const id = idSchema.safeParse(formData.get("requisitionId"));
   const action = actionSchema.safeParse(formData.get("action"));
-  if (!id.success || !action.success) {
+  const parsedComment = approvalSchema.safeParse({
+    comment: formData.get("comment") ?? undefined,
+  });
+  if (!id.success || !action.success || !parsedComment.success) {
     return { error: "请求参数无效" };
   }
 
@@ -131,7 +163,7 @@ export async function processApprovalAction(
       actor,
       requisitionId: id.data,
       action: action.data,
-      comment: field(formData, "comment") || null,
+      comment: parsedComment.data.comment || null,
       ip: await getAuditIp(),
     });
   } catch (error) {
@@ -180,20 +212,27 @@ export async function issueRequisitionAction(formData: FormData): Promise<void> 
 
 export async function registerUsageAction(formData: FormData): Promise<void> {
   const actor = await requirePermission(PERMISSIONS.USAGE_CREATE);
-  const id = idSchema.safeParse(formData.get("requisitionId"));
+  const parsed = usageSchema.safeParse(Object.fromEntries(formData));
   const returnTo = resolveReturnTo(formData.get("returnTo"), "/usage");
-  const usageDate = parseDateField(field(formData, "usageDate"));
-  if (!id.success || !usageDate) {
-    redirect(`${returnTo}?error=请求参数无效`);
+  if (!parsed.success) {
+    redirect(
+      `${returnTo}?error=${encodeURIComponent(
+        parsed.error.issues[0]?.message ?? "请求参数无效",
+      )}`,
+    );
+  }
+  const usageDate = parseDateField(parsed.data.usageDate);
+  if (!usageDate) {
+    redirect(`${returnTo}?error=使用日期格式无效`);
   }
 
   try {
     await registerUsage({
       actor,
-      requisitionId: id.data,
-      usedQuantity: field(formData, "usedQuantity"),
+      requisitionId: parsed.data.requisitionId,
+      usedQuantity: parsed.data.usedQuantity,
       usageDate,
-      remark: field(formData, "remark") || null,
+      remark: parsed.data.remark || null,
       ip: await getAuditIp(),
     });
   } catch (error) {
@@ -204,7 +243,7 @@ export async function registerUsageAction(formData: FormData): Promise<void> {
 
   revalidatePath("/usage");
   revalidatePath("/requisitions");
-  revalidatePath(`/requisitions/${id.data}`);
+  revalidatePath(`/requisitions/${parsed.data.requisitionId}`);
   revalidatePath("/batches");
   revalidatePath("/dashboard");
   redirect(`${returnTo}?message=used`);

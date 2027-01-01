@@ -2,7 +2,8 @@ import { cache } from "react";
 import { forbidden, redirect } from "next/navigation";
 
 import { auth, signOut } from "@/auth";
-import { UserStatus, type Role } from "@/generated/prisma/client";
+import type { Role } from "@/generated/prisma/client";
+import { isSessionCurrent } from "@/lib/domain/session";
 import { prisma } from "@/lib/prisma";
 import { getRolePermissionCodes, hasPermission } from "@/lib/rbac";
 
@@ -37,11 +38,7 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
     },
   });
 
-  if (
-    !user ||
-    user.status !== UserStatus.ACTIVE ||
-    user.sessionVersion !== session.user.sessionVersion
-  ) {
+  if (!user || !isSessionCurrent(user, session.user.sessionVersion)) {
     return null;
   }
 

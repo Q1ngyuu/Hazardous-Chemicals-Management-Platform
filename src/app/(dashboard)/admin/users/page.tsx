@@ -41,6 +41,10 @@ import { prisma } from "@/lib/prisma";
 import { PERMISSIONS } from "@/lib/rbac";
 import { ROLE_LABELS } from "@/lib/role-labels";
 import { cn } from "@/lib/utils";
+import {
+  pageParamSchema,
+  searchTextParamSchema,
+} from "@/lib/validators/query";
 
 export const metadata: Metadata = {
   title: "用户管理 | 实验室危险化学品管理平台",
@@ -91,9 +95,8 @@ export default async function AdminUsersPage({
 }) {
   const currentUser = await requirePermission(PERMISSIONS.ADMIN_USER);
   const params = await searchParams;
-  const q = (params.q ?? "").trim();
-  const requestedPage = Number.parseInt(params.page ?? "1", 10);
-  const page = Number.isFinite(requestedPage) ? Math.max(1, requestedPage) : 1;
+  const q = searchTextParamSchema.parse(params.q) ?? "";
+  const page = pageParamSchema.parse(params.page) ?? 1;
 
   const where: Prisma.UserWhereInput = q
     ? {

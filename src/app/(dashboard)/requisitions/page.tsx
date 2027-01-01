@@ -40,6 +40,10 @@ import { ROLE_LABELS } from "@/lib/role-labels";
 import { listRequisitionsForViewer } from "@/lib/services/requisition-query.service";
 import { REQUISITION_STATUS_LABELS } from "@/lib/status-labels";
 import { cn } from "@/lib/utils";
+import {
+  pageParamSchema,
+  searchTextParamSchema,
+} from "@/lib/validators/query";
 
 export const metadata: Metadata = {
   title: "领用申请 | 实验室危险化学品管理平台",
@@ -90,7 +94,7 @@ export default async function RequisitionsPage({
 }) {
   const user = await requirePermission(PERMISSIONS.REQUISITION_READ);
   const params = await searchParams;
-  const q = params.q?.trim() ?? "";
+  const q = searchTextParamSchema.parse(params.q) ?? "";
   const mine = params.mine === "1";
   const status: RequisitionStatus | "PENDING" | null =
     params.status === "PENDING"
@@ -101,9 +105,7 @@ export default async function RequisitionsPage({
           )
         ? (params.status as RequisitionStatus)
         : null;
-  const requestedPage = Number(params.page ?? "1");
-  const page =
-    Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+  const page = pageParamSchema.parse(params.page) ?? 1;
   const flash = getFlash(params.message, params.error);
   const canCreate = await hasPermission(user, PERMISSIONS.REQUISITION_CREATE);
   const filters = { q, status: status ?? "", mine };

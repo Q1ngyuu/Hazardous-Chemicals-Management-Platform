@@ -14,7 +14,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { getUserPermissionCodes, requireUser } from "@/lib/auth";
+import { getUserPermissionCodes, requireAnyPermission } from "@/lib/auth";
 import { PERMISSIONS } from "@/lib/rbac";
 
 export const metadata: Metadata = {
@@ -22,7 +22,11 @@ export const metadata: Metadata = {
 };
 
 export default async function AdminPage() {
-  const user = await requireUser();
+  const user = await requireAnyPermission([
+    PERMISSIONS.ADMIN_USER,
+    PERMISSIONS.ADMIN_ROLE,
+    PERMISSIONS.ADMIN_RULE,
+  ]);
   const granted = new Set(await getUserPermissionCodes(user.role));
 
   const cards = [

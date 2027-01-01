@@ -265,6 +265,9 @@ export async function cancelRequisition(input: {
   requisitionId: string;
   ip: string;
 }) {
+  if (!(await hasPermission(input.actor, PERMISSIONS.REQUISITION_CANCEL))) {
+    throw new BusinessError("当前账号没有撤回领用申请权限");
+  }
   const requisition = await prisma.requisition.findUnique({
     where: { id: input.requisitionId },
     select: {

@@ -4,6 +4,7 @@ import {
   parseISO,
   startOfDay,
 } from "date-fns";
+import { z } from "zod";
 
 import {
   AlertStatus,
@@ -162,21 +163,26 @@ function dateRangeFilter(
   };
 }
 
+const reportFilterSchema = z.object({
+  start: z.string().trim().max(10).optional().catch(undefined),
+  end: z.string().trim().max(10).optional().catch(undefined),
+  chemicalId: z.string().trim().max(100).optional().catch(undefined),
+  batchId: z.string().trim().max(100).optional().catch(undefined),
+  person: z.string().trim().max(100).optional().catch(undefined),
+  hazardLevel: z.enum(HAZARD_LEVELS).optional().catch(undefined),
+});
+
 export function parseReportFilters(
   params: ReportFilterParams,
 ): ReportFilters {
-  const hazardLevel =
-    params.hazardLevel &&
-    HAZARD_LEVELS.includes(params.hazardLevel as HazardLevel)
-      ? (params.hazardLevel as HazardLevel)
-      : null;
+  const data = reportFilterSchema.parse(params);
   return {
-    startDate: parseDate(params.start),
-    endDate: parseDate(params.end),
-    chemicalId: params.chemicalId?.trim() || null,
-    batchId: params.batchId?.trim() || null,
-    person: params.person?.trim() || "",
-    hazardLevel,
+    startDate: parseDate(data.start),
+    endDate: parseDate(data.end),
+    chemicalId: data.chemicalId || null,
+    batchId: data.batchId || null,
+    person: data.person || "",
+    hazardLevel: data.hazardLevel ?? null,
   };
 }
 

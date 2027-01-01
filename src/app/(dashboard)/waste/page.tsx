@@ -35,6 +35,10 @@ import {
 } from "@/lib/rbac";
 import { WASTE_STATUS_LABELS } from "@/lib/status-labels";
 import { WASTE_CATEGORIES } from "@/lib/waste-labels";
+import {
+  dateTextParamSchema,
+  filterTextParamSchema,
+} from "@/lib/validators/query";
 
 export const metadata: Metadata = {
   title: "废液回收 | 实验室危险化学品管理平台",
@@ -89,9 +93,9 @@ export default async function WastePage({
           Object.values(WasteStatus).includes(params.status as WasteStatus)
         ? (params.status as WasteStatus)
         : null;
-  const selectedCategory = params.category?.trim() || "";
-  const fromDate = parseDateFilter(params.from);
-  const toDate = parseDateFilter(params.to);
+  const selectedCategory = filterTextParamSchema.parse(params.category) ?? "";
+  const fromDate = parseDateFilter(dateTextParamSchema.parse(params.from));
+  const toDate = parseDateFilter(dateTextParamSchema.parse(params.to));
 
   const visibilityWhere: Prisma.WasteRecordWhereInput = canViewAll
     ? {}

@@ -19,6 +19,7 @@ import {
   type ComputedWarningLevel,
 } from "@/lib/domain/warning";
 import { prisma } from "@/lib/prisma";
+import { hasPermission, PERMISSIONS } from "@/lib/rbac";
 import {
   AUDIT_ACTIONS,
   writeAudit,
@@ -439,6 +440,9 @@ export async function inboundBatch(input: {
   remark?: string | null;
   ip: string;
 }): Promise<{ id: string; batchNo: string }> {
+  if (!(await hasPermission(input.actor, PERMISSIONS.BATCH_INBOUND))) {
+    throw new BusinessError("当前账号没有批次入库权限");
+  }
   const chemical = await prisma.chemical.findUnique({
     where: { id: input.chemicalId },
     select: {

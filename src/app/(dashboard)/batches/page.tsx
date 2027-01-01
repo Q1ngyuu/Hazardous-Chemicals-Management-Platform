@@ -43,6 +43,10 @@ import {
 import { listBatches } from "@/lib/services/batch.service";
 import { BATCH_STATUS_LABELS } from "@/lib/status-labels";
 import { cn } from "@/lib/utils";
+import {
+  pageParamSchema,
+  searchTextParamSchema,
+} from "@/lib/validators/query";
 
 export const metadata: Metadata = {
   title: "批次库存 | 实验室危险化学品管理平台",
@@ -103,8 +107,8 @@ export default async function BatchesPage({
   const user = await requirePermission(PERMISSIONS.BATCH_READ);
   const params = await searchParams;
   const filters: BatchFilters = {
-    chemical: params.chemical?.trim() ?? "",
-    batchNo: params.batchNo?.trim() ?? "",
+    chemical: searchTextParamSchema.parse(params.chemical) ?? "",
+    batchNo: searchTextParamSchema.parse(params.batchNo) ?? "",
     status:
       params.status && STATUS_VALUES.includes(params.status as BatchStatus)
         ? params.status
@@ -117,9 +121,7 @@ export default async function BatchesPage({
         ? params.warningLevel
         : "",
   };
-  const requestedPage = Number(params.page ?? "1");
-  const page =
-    Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+  const page = pageParamSchema.parse(params.page) ?? 1;
   const flash = getFlash(params.message, params.error);
   const canInbound = await hasPermission(user, PERMISSIONS.BATCH_INBOUND);
 

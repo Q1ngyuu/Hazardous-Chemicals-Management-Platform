@@ -15,6 +15,11 @@ import {
 
 const handleSchema = z.enum(["ACK", "RESOLVE"]);
 const idSchema = z.string().min(1);
+const noteSchema = z
+  .string()
+  .trim()
+  .min(1, "请填写处理说明")
+  .max(500, "处理说明不能超过 500 个字符");
 
 export async function handleAlertAction(formData: FormData): Promise<void> {
   const actor = await requirePermission(PERMISSIONS.WARNING_MANAGE);
@@ -24,11 +29,8 @@ export async function handleAlertAction(formData: FormData): Promise<void> {
     redirect("/warnings?error=请求参数无效");
   }
 
-  const note =
-    typeof formData.get("note") === "string"
-      ? String(formData.get("note")).trim()
-      : "";
-  if (!note) {
+  const parsedNote = noteSchema.safeParse(formData.get("note") ?? "");
+  if (!parsedNote.success) {
     redirect(
       `/warnings?error=${encodeURIComponent(
         action.data === "ACK" ? "请填写确认备注" : "请填写处理说明",
@@ -41,7 +43,7 @@ export async function handleAlertAction(formData: FormData): Promise<void> {
       actor,
       alertId: id.data,
       action: action.data,
-      note,
+      note: parsedNote.data,
       ip: await getAuditIp(),
     });
   } catch (error) {

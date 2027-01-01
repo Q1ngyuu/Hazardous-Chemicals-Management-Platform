@@ -13,6 +13,7 @@ import {
   getWarningLevel,
 } from "@/lib/domain/warning";
 import { prisma } from "@/lib/prisma";
+import { hasPermission, PERMISSIONS } from "@/lib/rbac";
 import {
   AUDIT_ACTIONS,
   writeAudit,
@@ -71,6 +72,9 @@ export async function handleAlert(input: {
   note: string;
   ip: string;
 }): Promise<AlertStatus> {
+  if (!(await hasPermission(input.actor, PERMISSIONS.WARNING_MANAGE))) {
+    throw new BusinessError("当前账号无权处理预警");
+  }
   const alert = await prisma.alert.findUnique({
     where: { id: input.alertId },
     select: {

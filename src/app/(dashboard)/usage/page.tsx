@@ -31,6 +31,10 @@ import {
 import { requirePermission } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { PERMISSIONS } from "@/lib/rbac";
+import {
+  dateTextParamSchema,
+  searchTextParamSchema,
+} from "@/lib/validators/query";
 
 export const metadata: Metadata = {
   title: "使用登记 | 实验室危险化学品管理平台",
@@ -77,9 +81,9 @@ export default async function UsagePage({
     user.role === Role.ADMIN;
   const canOperateOthers =
     user.role === Role.ADMIN || user.role === Role.SAFETY_OFFICER;
-  const chemical = params.chemical?.trim() || "";
-  const fromDate = parseDateFilter(params.from);
-  const toDate = parseDateFilter(params.to);
+  const chemical = searchTextParamSchema.parse(params.chemical) ?? "";
+  const fromDate = parseDateFilter(dateTextParamSchema.parse(params.from));
+  const toDate = parseDateFilter(dateTextParamSchema.parse(params.to));
 
   const issuedWhere: Prisma.RequisitionWhereInput = {
     status: RequisitionStatus.ISSUED,

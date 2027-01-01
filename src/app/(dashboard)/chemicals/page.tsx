@@ -44,6 +44,11 @@ import {
   PERMISSIONS,
 } from "@/lib/rbac";
 import { cn } from "@/lib/utils";
+import {
+  filterTextParamSchema,
+  pageParamSchema,
+  searchTextParamSchema,
+} from "@/lib/validators/query";
 
 export const metadata: Metadata = {
   title: "化学品目录 | 实验室危险化学品管理平台",
@@ -120,17 +125,15 @@ export default async function ChemicalsPage({
   const params = await searchParams;
 
   const filters: ListFilters = {
-    q: params.q?.trim() ?? "",
-    category: params.category?.trim() ?? "",
+    q: searchTextParamSchema.parse(params.q) ?? "",
+    category: filterTextParamSchema.parse(params.category) ?? "",
     hazardLevel: parseHazardLevel(params.hazardLevel) ?? "",
     enabled:
       params.enabled === "true" || params.enabled === "false"
         ? params.enabled
         : "",
   };
-  const requestedPage = Number(params.page ?? "1");
-  const page =
-    Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+  const page = pageParamSchema.parse(params.page) ?? 1;
 
   const flash = getFlash(params.message, params.error);
   const canManage = await hasPermission(user, PERMISSIONS.CHEMICAL_MANAGE);

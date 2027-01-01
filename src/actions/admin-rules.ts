@@ -2,107 +2,71 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { z } from "zod";
 
 import { HazardLevel, Role } from "@/generated/prisma/client";
 import { getAuditIp } from "@/lib/audit";
 import { requirePermission } from "@/lib/auth";
 import { HAZARD_LEVELS } from "@/lib/hazard-labels";
-import { prisma } from "@/lib/prisma";
 import { PERMISSIONS } from "@/lib/rbac";
-import { ROLE_LABELS } from "@/lib/role-labels";
 import {
-  AUDIT_ACTIONS,
-  writeAudit,
-} from "@/lib/services/audit.service";
+  saveApprovalRules,
+  saveQuotaRules,
+} from "@/lib/services/rule.service";
+import { BusinessError } from "@/lib/services/business-error";
 
 const ROLES = Object.values(Role);
-
-function isApproverRole(value: unknown): value is Role {
-  return (
-    value === Role.TEACHER ||
-    value === Role.SAFETY_OFFICER ||
-    value === Role.ADMIN
-  );
-}
-
-function parseAmount(value: FormDataEntryValue | null): string | null {
-  if (typeof value !== "string" || value.trim() === "") {
-    return null;
-  }
-
-  const amount = Number(value);
-  if (!Number.isFinite(amount) || amount < 0 || amount > 999_999_999.999) {
-    return null;
-  }
-
-  return amount.toFixed(3);
-}
+const approverRoleSchema = z.enum([
+  Role.TEACHER,
+  Role.SAFETY_OFFICER,
+  Role.ADMIN,
+]);
+const approvalFormSchema = z.record(
+  z.string(),
+  z.union([approverRoleSchema, z.literal("")]).optional(),
+);
+const amountSchema = z
+  .string()
+  .trim()
+  .max(20, "额度长度不能超过 20 个字符")
+  .regex(/^\d+(\.\d{1,3})?$/, "额度必须是最多三位小数的非负数");
+const quotaFormSchema = z.record(z.string(), amountSchema);
 
 export async function saveApprovalRulesAction(
   formData: FormData,
 ): Promise<void> {
   const admin = await requirePermission(PERMISSIONS.ADMIN_RULE);
+  const parsed = approvalFormSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) {
+    redirect("/admin/rules?error=chain");
+  }
+
   const rules: Array<{ hazardLevel: HazardLevel; roles: Role[] }> = [];
-
   for (const hazardLevel of HAZARD_LEVELS) {
-    const first = formData.get(`step1_${hazardLevel}`);
-    const second = formData.get(`step2_${hazardLevel}`);
-
-    if (!isApproverRole(first)) {
+    const first = parsed.data[`step1_${hazardLevel}`];
+    const second = parsed.data[`step2_${hazardLevel}`];
+    if (!first) {
       redirect("/admin/rules?error=chain");
     }
-
     const roles: Role[] = [first];
-    if (typeof second === "string" && second !== "") {
-      if (!isApproverRole(second) || second === first) {
+    if (second) {
+      if (second === first) {
         redirect("/admin/rules?error=chain");
       }
       roles.push(second);
     }
-
     rules.push({ hazardLevel, roles });
   }
 
   const ip = await getAuditIp();
-
-  await prisma.$transaction(async (tx) => {
-    for (const rule of rules) {
-      const remark = rule.roles
-        .map((role) => ROLE_LABELS[role])
-        .join(" → ");
-
-      await tx.approvalRule.upsert({
-        where: { hazardLevel: rule.hazardLevel },
-        update: {
-          approverRoles: rule.roles,
-          remark,
-          enabled: true,
-        },
-        create: {
-          hazardLevel: rule.hazardLevel,
-          approverRoles: rule.roles,
-          remark,
-          enabled: true,
-        },
-      });
+  try {
+    await saveApprovalRules({ actor: admin, rules, ip });
+  } catch (error) {
+    if (error instanceof BusinessError) {
+      redirect(`/admin/rules?error=${encodeURIComponent(error.message)}`);
     }
-
-    await writeAudit(tx, {
-      userId: admin.id,
-      userName: admin.name,
-      role: admin.role,
-      module: "Admin",
-      action: AUDIT_ACTIONS.APPROVAL_RULE_UPDATE,
-      targetType: "ApprovalRule",
-      targetId: "all",
-      detail: {
-        rules: Object.fromEntries(
-          rules.map((rule) => [rule.hazardLevel, rule.roles]),
-        ),
-      },
-      ip,
-    });
-  });
+    throw error;
+  }
 
   revalidatePath("/admin/rules");
   redirect("/admin/rules?message=approval-saved");
@@ -112,92 +76,45 @@ export async function saveQuotaRulesAction(
   formData: FormData,
 ): Promise<void> {
   const admin = await requirePermission(PERMISSIONS.ADMIN_RULE);
-  const quotaValues = new Map<string, { maxPerRequest: string; maxPerMonth: string }>();
+  const parsed = quotaFormSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) {
+    redirect("/admin/rules?error=quota");
+  }
 
+  const quotaValues = new Map<string, { maxPerRequest: string; maxPerMonth: string }>();
   for (const hazardLevel of HAZARD_LEVELS) {
     for (const role of ROLES) {
-      const maxPerRequest = parseAmount(
-        formData.get(`maxPerRequest_${hazardLevel}_${role}`),
-      );
-      const maxPerMonth = parseAmount(
-        formData.get(`maxPerMonth_${hazardLevel}_${role}`),
-      );
-
+      const maxPerRequest = parsed.data[`maxPerRequest_${hazardLevel}_${role}`];
+      const maxPerMonth = parsed.data[`maxPerMonth_${hazardLevel}_${role}`];
       if (!maxPerRequest || !maxPerMonth) {
         redirect("/admin/rules?error=quota");
       }
-
       quotaValues.set(`${hazardLevel}:${role}`, {
-        maxPerRequest,
-        maxPerMonth,
+        maxPerRequest: Number(maxPerRequest).toFixed(3),
+        maxPerMonth: Number(maxPerMonth).toFixed(3),
       });
     }
   }
 
-  // 维持核心设计：普通级 ≥ 管制级 ≥ 高危级，高危级额度更严。
-  for (const role of ROLES) {
-    const normal = quotaValues.get(`${HazardLevel.NORMAL}:${role}`);
-    const controlled = quotaValues.get(`${HazardLevel.CONTROLLED}:${role}`);
-    const highRisk = quotaValues.get(`${HazardLevel.HIGH_RISK}:${role}`);
-    if (!normal || !controlled || !highRisk) {
-      redirect("/admin/rules?error=quota");
-    }
-
-    const ordered =
-      Number(controlled.maxPerRequest) <= Number(normal.maxPerRequest) &&
-      Number(highRisk.maxPerRequest) <= Number(controlled.maxPerRequest) &&
-      Number(controlled.maxPerMonth) <= Number(normal.maxPerMonth) &&
-      Number(highRisk.maxPerMonth) <= Number(controlled.maxPerMonth);
-    if (!ordered) {
-      redirect("/admin/rules?error=quota-order");
-    }
-  }
-
   const ip = await getAuditIp();
-
-  await prisma.$transaction(async (tx) => {
-    for (const hazardLevel of HAZARD_LEVELS) {
-      for (const role of ROLES) {
-        const values = quotaValues.get(`${hazardLevel}:${role}`);
-        if (!values) {
-          continue;
-        }
-
-        await tx.quotaRule.upsert({
-          where: {
-            hazardLevel_role: {
-              hazardLevel,
-              role,
-            },
-          },
-          update: {
-            maxPerRequest: values.maxPerRequest,
-            maxPerMonth: values.maxPerMonth,
-          },
-          create: {
-            hazardLevel,
-            role,
-            maxPerRequest: values.maxPerRequest,
-            maxPerMonth: values.maxPerMonth,
-          },
-        });
-      }
-    }
-
-    await writeAudit(tx, {
-      userId: admin.id,
-      userName: admin.name,
-      role: admin.role,
-      module: "Admin",
-      action: AUDIT_ACTIONS.QUOTA_RULE_UPDATE,
-      targetType: "QuotaRule",
-      targetId: "all",
-      detail: {
-        quotas: Object.fromEntries(quotaValues),
-      },
+  try {
+    await saveQuotaRules({
+      actor: admin,
+      rules: [...quotaValues].map(([key, values]) => {
+        const [hazardLevel, role] = key.split(":") as [
+          HazardLevel,
+          Role,
+        ];
+        return { hazardLevel, role, ...values };
+      }),
       ip,
     });
-  });
+  } catch (error) {
+    if (error instanceof BusinessError) {
+      redirect(`/admin/rules?error=${encodeURIComponent(error.message)}`);
+    }
+    throw error;
+  }
 
   revalidatePath("/admin/rules");
   redirect("/admin/rules?message=quota-saved");
