@@ -11,10 +11,14 @@
     "test": "vitest run",
     "test:unit": "vitest run",
     "test:integration": "node scripts/test-integration.mjs",
-    "db:up": "docker compose up -d",
+    "db:up": "docker compose up -d db",
+    "db:down": "docker compose down",
     "db:migrate": "prisma migrate dev",
     "db:seed": "prisma db seed",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "docker:up": "docker compose up -d --build",
+    "docker:down": "docker compose down",
+    "docker:logs": "docker compose logs -f app"
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",
