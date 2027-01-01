@@ -15,7 +15,7 @@
 
 项目以**全生命周期状态机**串联业务环节，以**批次级保质期分级预警**控制风险，以**分类分级 RBAC**约束操作行为，目标是实现“来源可循、使用可见、去向可溯、状态可控”。
 
-> 当前阶段：工程骨架、数据库模型与演示数据、登录认证、RBAC 后台管理、领用申请与动态多级审批、库存台账、废液、预警、报表等主要业务模块已完成并可端到端运行；化学品目录支持分类分级筛选、详情与停用保护，批次库存已建立每次出入库均有流水的库存台账，预警按 Asia/Shanghai 自然日分级并自动锁定过期批次，领用申请已支持额度校验、当日序号、审批留痕、确认领用、使用登记与余量回库闭环；废液登记已支持来源关联、暂存/移交/处置流转与过期批次报废闭环；状态流转已集中到统一状态机，关键写操作统一通过审计服务落库；四类角色登录后进入各自的数据工作台；统计报表支持多维筛选、分 Tab 展示与 CSV 导出。
+> 当前阶段：工程骨架、数据库模型与演示数据、登录认证、RBAC 后台管理、领用申请与动态多级审批、库存台账、废液、预警、报表等主要业务模块已完成并可端到端运行；化学品目录支持分类分级筛选、详情与停用保护，批次库存已建立每次出入库均有流水的库存台账，预警按 Asia/Shanghai 自然日分级并自动锁定过期批次，领用申请已支持额度校验、当日序号、审批留痕、确认领用、使用登记与余量回库闭环；废液登记已支持来源关联、暂存/移交/处置流转与过期批次报废闭环；状态流转已集中到统一状态机，关键写操作统一通过审计服务落库；四类角色登录后进入各自的数据工作台；统计报表支持多维筛选、分 Tab 展示与 CSV 导出；预警支持 CRON_SECRET 保护的定时扫描、工作台立即扫描与最近扫描时间展示。
 
 ## 核心设计
 
@@ -220,6 +220,26 @@
 - `GET /api/reports/export?type=inventory|requisition|warning|waste&start=&end=...` 支持全部筛选参数，服务端校验登录与 `report:export` 权限，生成 UTF-8 BOM CSV（Excel 可直接打开中文），并写入“导出报表”审计日志。
 - 当前种子权限中导出权限默认授予管理员，教师/安全员可查看报表但默认不显示导出按钮；可在权限配置中调整 `report:export`。
 
+## 预警定时扫描与演示数据（已实现）
+
+- `GET|POST /api/cron/warnings` 使用 `Authorization: Bearer <CRON_SECRET>` 鉴权；`CRON_SECRET` 未配置或错误时统一返回 401。
+- 接口调用 `runWarningSync()` → `syncWarnings()`，返回 `{ scanned, created, updated, locked }`，并写入“同步预警”审计日志（定时任务记录为“系统定时任务”）。
+- `syncWarnings()` 按批次当前级别幂等同步：同一批次同级别只保留一条预警；已存在且未解决的预警会更新提示文案；已解决记录不重新打开；L3 批次会被置为 `EXPIRED_LOCKED`。
+- 管理员/安全员工作台提供“立即扫描”入口，Server Action 调用同一同步服务；最近扫描时间与结果从审计日志读取并展示。`/warnings` 与 `/dashboard` 均显示最近扫描时间，并通过 toast 展示本次扫描结果。
+- 演示数据：1 个 L1、1 个 L2、1 个 L3 批次（L1 为已确认、L2/L3 为 OPEN）；申请覆盖待教师审批、待安全员复核、已通过待领用、待使用登记、已完成各 1 条；废液覆盖 `GENERATED/TEMP_STORED/HANDED_OVER/DISPOSED` 各 1 条。
+- 本地定时方案（本地部署为主，不依赖云平台）：
+  - Windows 任务计划（每 10 分钟，可在管理员 cmd 中执行）：
+    ```bat
+    schtasks /Create /TN "LabChem Warning Scan" /SC MINUTE /MO 10 /TR "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"D:\labchem\scripts\scan-warnings.ps1\""
+    ```
+  - Linux crontab（每 10 分钟）：
+    ```bash
+    */10 * * * * /opt/labchem/scripts/scan-warnings.sh >> /var/log/labchem-warning-scan.log 2>&1
+    ```
+  - 两个脚本均从项目根目录 `.env` 读取 `CRON_SECRET`，默认请求 `http://localhost:3000/api/cron/warnings`，可用 `LAB_CHEM_BASE_URL` 覆盖地址。
+  - 也可用 `curl -X POST -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/cron/warnings` 手动触发。
+  - 可选 Vercel Cron：`vercel.json` 配置 `{ "crons": [{ "path": "/api/cron/warnings", "schedule": "*/10 * * * *" }] }`，并在 Vercel 配置同名 `CRON_SECRET`；Vercel Cron 会以 GET 调用并携带 Bearer 头。
+
 ## 目录结构
 
 ```text
@@ -261,6 +281,7 @@
 │  │  │     └─ rules/                 # 审批链与额度规则
 │  │  ├─ api/auth/[...nextauth]/      # Auth.js Route Handler
 │  │  ├─ api/health/                  # 健康检查
+│  │  ├─ api/cron/warnings/           # 预警定时扫描（Bearer CRON_SECRET）
 │  │  └─ api/reports/export/          # 报表 CSV 导出
 │  ├─ actions/
 │  │  ├─ auth.ts                      # 登录 Server Action
@@ -305,6 +326,7 @@
 │  ├─ schema.prisma                   # 14 张业务表与 10 个枚举
 │  ├─ seed.ts                         # 可重复执行演示数据
 │  └─ migrations/                     # Prisma 迁移（含 sessionVersion、Alert 唯一约束、PENDING_ADMIN、Waste 创建者/接收人）
+├─ scripts/                           # 本地运维脚本（Windows/Linux 预警扫描）
 ├─ tests/                             # Vitest 测试（健康检查、集中状态机、领用/废液流转、化学品校验、预警边界、额度默认值）
 ├─ docs/                              # 项目文档
 ├─ docker-compose.yml                 # 可选 PostgreSQL 部署
@@ -375,7 +397,7 @@ npm run dev
 
 浏览器访问 `http://localhost:3000`，登录页为 `http://localhost:3000/login`，健康检查地址为 `http://localhost:3000/api/health`。
 
-> 数据库模型与种子数据已完成：`db:migrate` 创建 14 张业务表，`db:seed` 写入 4 个测试账号与演示业务数据；种子脚本全部使用 `upsert`，可重复执行。
+> 数据库模型与种子数据已完成：`db:migrate` 创建 14 张业务表，`db:seed` 写入 4 个测试账号与演示业务数据；种子脚本使用固定 ID/编号 `upsert`，并清理已移除的演示申请与旧预警，可重复执行。
 
 ## 常用脚本
 
@@ -428,6 +450,7 @@ npm run dev
 - [x] 状态机集中化与审计日志体系：统一状态机、`writeAudit` 服务、审计日志筛选/分页、全流程时间线、共享过期/额度/角色校验
 - [x] 四类角色工作台：学生/教师/安全员/管理员的角色数据卡片、列表、预警提示、快捷入口与角色化侧边栏
 - [x] 统计报表与 CSV 导出：库存/领用/预警/废液四类报表、组合筛选、Tab 展示、BOM CSV 导出与导出审计
+- [x] 预警定时扫描与演示数据：Bearer 鉴权 Cron 接口、幂等同步、工作台/预警页立即扫描与最近扫描时间、toast 结果、L1/L2/L3 与申请/废液状态演示数据
 - [x] 集中状态机单元测试（4 个用例）
 - [x] 废液状态机单元测试（4 个用例）
 - [x] 默认额度解析单元测试（2 个用例）
@@ -454,6 +477,7 @@ npm run dev
 | 2026-12-28 | 强化预警状态链：OPEN 必须先确认再解决；报废处置对 OPEN/ACKNOWLEDGED 预警按顺序校验后关闭 | `6032745` |
 | 2026-12-28 | 完成四类角色工作台：学生/教师/安全员/管理员差异化统计卡片、待办与列表、预警提示、快捷入口；补领用 `PENDING`/`mine` 与废液 `PENDING` 筛选 | `1da25f1` |
 | 2027-01-01 | 完成统计报表与 CSV 导出：库存/领用/预警/废液四类报表、组合筛选与 Tab、UTF-8 BOM CSV、导出接口鉴权与审计 | `151c588` |
+| 2027-01-01 | 完成预警定时扫描与演示数据：Bearer Cron 接口、幂等同步与过期锁定、工作台/预警页立即扫描与最近扫描时间、toast、L1/L2/L3 与申请/废液状态演示数据 | `70ad5d5` |
 
 ## 文档与参考
 
