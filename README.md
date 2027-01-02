@@ -780,7 +780,7 @@ const query = await searchParams;
 | 2027-01-02 | 完成演示脚本、验收清单与论文素材：docs/demo-script.md、docs/acceptance-checklist.md、docs/thesis-assets.md，最终检查并打标签 v1.0-midterm | `595379d` |
 | 2027-01-02 | 登录页使用实验室化学主题背景图并右置登录框，更新 docs/screenshots/01-login.png 与 README 截图说明 | `c2cebed` |
 | 2027-01-02 | 登录页改为整体居中布局，更新 docs/screenshots/01-login.png | `36ee7b2` |
-| 2027-01-02 | 学生改用学号登录，演示账号扩展至 12 个，更新登录页提示与截图 | 待提交 |
+| 2027-01-02 | 学生改用学号登录，演示账号扩展至 12 个，更新登录页提示与截图 | `bf05156` |
 
 ## 项目截图
 
