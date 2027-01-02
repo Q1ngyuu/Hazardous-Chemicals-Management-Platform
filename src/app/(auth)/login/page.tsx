@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 
 export default function LoginPage() {
   return (
-    <main className="relative isolate flex min-h-screen items-center justify-center overflow-hidden bg-slate-950 px-4 py-10 sm:px-6 lg:justify-end lg:px-16 xl:px-24">
+    <main className="relative isolate flex min-h-screen items-center justify-center overflow-hidden bg-slate-950 px-4 py-10 sm:px-6">
       <Image
         src="/images/login-bg.jpg"
         alt=""
@@ -19,7 +19,7 @@ export default function LoginPage() {
         sizes="100vw"
         className="absolute inset-0 -z-20 object-cover"
       />
-      <div className="absolute inset-0 -z-10 bg-gradient-to-r from-slate-950/60 via-slate-900/25 to-slate-950/75" />
+      <div className="absolute inset-0 -z-10 bg-gradient-to-b from-slate-950/35 via-slate-950/55 to-slate-950/75" />
 
       <div className="w-full max-w-md space-y-6">
         <div className="space-y-3 text-center">
