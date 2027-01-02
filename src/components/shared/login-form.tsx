@@ -28,7 +28,9 @@ export function LoginForm() {
     <Card className="border-white/50 bg-white/95 shadow-2xl shadow-slate-950/30 backdrop-blur-md">
       <CardHeader>
         <CardTitle className="text-lg">账号登录</CardTitle>
-        <CardDescription>请使用实验室分配的账号登录系统</CardDescription>
+        <CardDescription>
+          学生请使用学号登录，教师/安全员/管理员使用用户名
+        </CardDescription>
       </CardHeader>
       <CardContent>
         <form action={formAction} className="space-y-5" noValidate>
@@ -42,7 +44,7 @@ export function LoginForm() {
           ) : null}
 
           <div className="space-y-2">
-            <Label htmlFor="username">用户名</Label>
+            <Label htmlFor="username">用户名 / 学号</Label>
             <div className="relative">
               <UserRound
                 aria-hidden="true"
@@ -54,7 +56,7 @@ export function LoginForm() {
                 type="text"
                 autoComplete="username"
                 autoFocus
-                placeholder="请输入用户名"
+                placeholder="请输入用户名或学号"
                 className="pl-8"
                 value={username}
                 onChange={(event) => setUsername(event.target.value)}

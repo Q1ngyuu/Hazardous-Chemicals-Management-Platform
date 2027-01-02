@@ -4,7 +4,7 @@
 
 - 系统：基于 Next.js 全栈架构的实验室危险化学品管理平台
 - 浏览器：Chrome（1366×768 为主，移动端 390×844 走查抽屉导航）
-- 测试账号：student01（学生）、teacher01（教师）、safety01（安全员）、admin01（管理员），统一密码 `123456`
+- 测试账号：学生 `2023001001`（username `student01`，使用学号登录）、teacher01（教师）、safety01（安全员）、admin01（管理员），统一密码 `123456`；系统共 12 个账号
 - 单元测试命令：`npm test` / `npm run test:unit`
 - 集成测试命令：`npm run test:integration`（独立数据库 `lab_chem_test`，由 `TEST_DATABASE_URL` 指向）
 - 集成测试会重置测试库并执行种子脚本，不能指向开发库或生产库。

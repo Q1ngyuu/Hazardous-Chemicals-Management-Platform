@@ -33,6 +33,9 @@ export async function createUser(input: {
   ip: string;
 }): Promise<{ id: string }> {
   await requireUserManager(input.actor);
+  if (input.role === Role.STUDENT && !input.studentNo.trim()) {
+    throw new BusinessError("学生账号必须填写学号，学生统一使用学号登录");
+  }
   if (input.password.length < 6 || input.password.length > 72) {
     throw new BusinessError("初始密码长度必须为 6～72 位");
   }

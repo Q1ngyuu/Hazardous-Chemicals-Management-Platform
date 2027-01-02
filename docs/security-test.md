@@ -5,7 +5,7 @@
 - 系统：基于 Next.js 全栈架构的实验室危险化学品管理平台
 - 测试方式：服务层集成测试、Vitest 单元测试、静态代码检索、历史浏览器自动化走查
 - 集成测试数据库：独立 PostgreSQL 数据库 `lab_chem_test`，由 `TEST_DATABASE_URL` 指定
-- 测试账号：student01、teacher01、safety01、admin01；安全测试额外创建 `student_sec`
+- 测试账号：学生 `2023001001`（username `student01`）、teacher01、safety01、admin01；安全测试额外创建 `student_sec`。学生统一使用学号登录。
 - 集成测试命令：`npm run test:integration`
 - 单元测试命令：`npm test`
 - 本轮执行结果：单元测试 10 个文件、55 个用例通过；集成测试 2 个文件、21 个用例通过

@@ -82,6 +82,12 @@ export async function createUserAction(
   }
 
   const data = parsed.data;
+  if (data.role === Role.STUDENT && !data.studentNo) {
+    return {
+      error: "学生账号必须填写学号，学生统一使用学号登录",
+      fieldErrors: { studentNo: ["学生账号必须填写学号"] },
+    };
+  }
   try {
     await createUser({
       actor: admin,

@@ -47,7 +47,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     Credentials({
       name: "账号密码",
       credentials: {
-        username: { label: "用户名", type: "text" },
+        username: { label: "用户名/学号", type: "text" },
         password: { label: "密码", type: "password" },
       },
       async authorize(credentials) {
@@ -56,12 +56,16 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           return null;
         }
 
-        const user = await prisma.user.findUnique({
-          where: { username: parsed.data.username },
+        const identifier = parsed.data.username;
+        const user = await prisma.user.findFirst({
+          where: {
+            OR: [{ username: identifier }, { studentNo: identifier }],
+          },
           select: {
             id: true,
             username: true,
             name: true,
+            studentNo: true,
             role: true,
             status: true,
             sessionVersion: true,
@@ -70,6 +74,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         });
 
         if (!user || user.status !== UserStatus.ACTIVE) {
+          return null;
+        }
+        // 学生统一使用学号登录；教师/安全员/管理员使用用户名。
+        if (user.role === Role.STUDENT && user.studentNo !== identifier) {
           return null;
         }
 

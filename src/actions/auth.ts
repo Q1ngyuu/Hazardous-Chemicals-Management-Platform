@@ -16,7 +16,7 @@ export type LoginState = {
 };
 
 const loginSchema = z.object({
-  username: z.string().trim().min(1, "请输入用户名"),
+  username: z.string().trim().min(1, "请输入用户名或学号"),
   password: z.string().min(1, "请输入密码"),
 });
 
@@ -49,7 +49,7 @@ export async function loginAction(
 
   if (!parsed.success) {
     return {
-      error: "请输入用户名和密码",
+      error: "请输入用户名/学号与密码",
       fieldErrors: parsed.error.flatten().fieldErrors,
     };
   }

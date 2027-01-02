@@ -165,12 +165,65 @@ const userSeeds: UserSeed[] = [
     phone: "13800000001",
   },
   {
+    username: "student02",
+    name: "李同学",
+    studentNo: "2023001002",
+    role: Role.STUDENT,
+    department: "化学工程系",
+    lab: "基础化学实验室",
+    phone: "13800000011",
+  },
+  {
+    username: "student03",
+    name: "陈同学",
+    studentNo: "2023001003",
+    role: Role.STUDENT,
+    department: "应用化学系",
+    lab: "分析化学实验室",
+    phone: "13800000012",
+  },
+  {
+    username: "student04",
+    name: "刘同学",
+    studentNo: "2023001004",
+    role: Role.STUDENT,
+    department: "应用化学系",
+    lab: "分析化学实验室",
+    phone: "13800000013",
+  },
+  {
+    username: "student05",
+    name: "周同学",
+    studentNo: "2023001005",
+    role: Role.STUDENT,
+    department: "材料科学与工程系",
+    lab: "材料制备实验室",
+    phone: "13800000014",
+  },
+  {
+    username: "student06",
+    name: "吴同学",
+    studentNo: "2023001006",
+    role: Role.STUDENT,
+    department: "材料科学与工程系",
+    lab: "材料制备实验室",
+    phone: "13800000015",
+  },
+  {
     username: "teacher01",
     name: "王老师",
     role: Role.TEACHER,
     department: "化学工程系",
     lab: "基础化学实验室",
     phone: "13800000002",
+  },
+  {
+    username: "teacher02",
+    name: "李老师",
+    role: Role.TEACHER,
+    department: "应用化学系",
+    lab: "分析化学实验室",
+    phone: "13800000021",
   },
   {
     username: "safety01",
@@ -181,11 +234,26 @@ const userSeeds: UserSeed[] = [
     phone: "13800000003",
   },
   {
+    username: "safety02",
+    name: "钱安全",
+    role: Role.SAFETY_OFFICER,
+    department: "实验室安全管理中心",
+    lab: "危化品库",
+    phone: "13800000022",
+  },
+  {
     username: "admin01",
     name: "系统管理员",
     role: Role.ADMIN,
     department: "实验室与设备管理处",
     phone: "13800000004",
+  },
+  {
+    username: "admin02",
+    name: "系统管理员二",
+    role: Role.ADMIN,
+    department: "实验室与设备管理处",
+    phone: "13800000023",
   },
 ];
 
@@ -1787,7 +1855,10 @@ async function main() {
     quotaRuleCount,
   });
   console.log(
-    "测试账号：student01 / teacher01 / safety01 / admin01，统一密码：123456",
+    "学生账号：2023001001～2023001006（使用学号登录；对应 username student01～student06）",
+  );
+  console.log(
+    "教师账号：teacher01 / teacher02；安全员：safety01 / safety02；管理员：admin01 / admin02；统一密码：123456",
   );
   console.log(
     `页面审批相关账号：教师 ${teacher.name}、安全员 ${safety.name}、管理员 ${admin.name}`,
