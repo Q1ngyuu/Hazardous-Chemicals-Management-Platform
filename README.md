@@ -767,7 +767,7 @@ const query = await searchParams;
 | 2027-01-02 | 完成安全加固与越权测试：入口鉴权与服务层二次校验、后台写操作收敛、会话与密码安全、错误页脱敏、审计日志不可修改触发器、20 个安全场景与 docs/security-test.md | `085653c` |
 | 2027-01-02 | 完成部署配置与设计文档：多阶段 Dockerfile、db+app Compose、环境变量参数化、本地/生产/Docker 部署说明、README 全文补齐与 docs/design 四份设计文档 | `9b314e2` |
 | 2027-01-02 | 完成演示脚本、验收清单与论文素材：docs/demo-script.md、docs/acceptance-checklist.md、docs/thesis-assets.md，最终检查并打标签 v1.0-midterm | `595379d` |
-| 2027-01-02 | 登录页使用实验室化学主题背景图并右置登录框，更新 docs/screenshots/01-login.png 与 README 截图说明 | 待提交 |
+| 2027-01-02 | 登录页使用实验室化学主题背景图并右置登录框，更新 docs/screenshots/01-login.png 与 README 截图说明 | `c2cebed` |
 
 ## 项目截图
 
