@@ -8,6 +8,9 @@
 - 测试记录与部署文档
 - 黑盒测试用例：[test-cases.md](test-cases.md)
 - 安全加固与越权测试记录：[security-test.md](security-test.md)
+- 中期演示脚本：[demo-script.md](demo-script.md)
+- 中期验收清单：[acceptance-checklist.md](acceptance-checklist.md)
+- 论文素材汇总：[thesis-assets.md](thesis-assets.md)
 - 设计文档：
   - [系统架构设计](design/architecture.md)
   - [数据库设计](design/database.md)
