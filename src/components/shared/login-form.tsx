@@ -25,7 +25,7 @@ export function LoginForm() {
   const [username, setUsername] = useState("");
 
   return (
-    <Card>
+    <Card className="border-white/50 bg-white/95 shadow-2xl shadow-slate-950/30 backdrop-blur-md">
       <CardHeader>
         <CardTitle className="text-lg">账号登录</CardTitle>
         <CardDescription>请使用实验室分配的账号登录系统</CardDescription>
